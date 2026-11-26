@@ -57,6 +57,8 @@ Settings cover reference size and colours, review rounds, reasoning effort and t
 
 ## Connection with Faustus and the Hub
 
+The read-only `seurat_link_health` tool returns the app ID and its HTTP status with an authenticated, argument-free call without consulting generation jobs or models.
+
 **Family addresses.** The Hub palette and search can open models (`hoard://seurat/model/<id>`), exports (`export/<id>[/<format>]`), references (`reference/<id>`, with the `frames` locator), versions (`version/<id>/<version>`), generations (`generation/<id>`) and 3D rounds (`round/<id>/<round>`). Opening an address focuses and highlights the destination. If the item has gone, the studio offers a way back to the list.
 
 Below the saved model's editor, **Related across the family** queries central memory in the personal sphere using the model's stored name. Generic names, unsaved previews and references are excluded from that query. The family handles `hoard://` links in read-only reports and results. The manifest's `x-knowledge` block declares that the studio publishes no records or events to central memory.

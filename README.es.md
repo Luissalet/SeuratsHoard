@@ -57,6 +57,8 @@ Los ajustes incluyen tamaño y colores de referencias, rondas de revisión, esfu
 
 ## Conexión con Faustus y el Hub
 
+La sonda de solo lectura `seurat_link_health` admite una llamada HTTP autenticada sin argumentos y devuelve el ID y el estado de la app sin consultar trabajos de generación ni modelos.
+
 **Direcciones de familia.** La paleta y la búsqueda del Hub pueden abrir modelos (`hoard://seurat/model/<id>`), exportaciones (`export/<id>[/<formato>]`), referencias (`reference/<id>`, con el localizador `frames`), versiones (`version/<id>/<versión>`), generaciones (`generation/<id>`) y rondas en 3D (`round/<id>/<ronda>`). Al abrir una dirección, la interfaz enfoca y resalta su destino. Si el elemento ha desaparecido, ofrece volver a la lista.
 
 Debajo del editor del modelo guardado, **Relacionado en la familia** consulta la memoria central en la esfera personal con el nombre guardado del modelo. Los nombres genéricos, las vistas previas sin guardar y las referencias quedan fuera de esa consulta. Los enlaces `hoard://` de los informes y resultados se abren mediante el circuito de la familia. En el manifiesto, `x-knowledge` indica que el estudio no publica registros ni eventos en la memoria central.

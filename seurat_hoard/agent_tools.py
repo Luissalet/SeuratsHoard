@@ -506,7 +506,12 @@ def _rename(svc: Services, a: RenameArgs) -> dict[str, Any]:
     return {"id": m.id, "name": m.name}
 
 
+LINK_HEALTH = "seurat_link_health"
+
 TOOLS: list[Tool] = [
+    Tool(LINK_HEALTH, _d("Check the HTTP tool connection. Comprobar la conexión HTTP de herramientas.",
+                         synonyms="sonda HTTP, salud del enlace"),
+         Empty, ann(read_only=True), lambda svc, args: {"ok": True, "app": "seurat", "status": "ready"}),
     Tool("status", _d("What Seurat has: models, references, whether a generation runs and which language model would answer.",
                       synonyms="estado, modelo de lenguaje"), Empty, ann(read_only=True), lambda s, a: s.status()),
     Tool("model_list", _d("List voxel models, newest first (id, name, size, voxel count).", synonyms="modelos, listar"),

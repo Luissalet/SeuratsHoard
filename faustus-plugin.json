@@ -37,6 +37,7 @@
       {"uri": "hoard://seurat/generation/{id}", "path": "/#/generation/{id}"},
       {"uri": "hoard://seurat/round/{id}/{round}", "path": "/#/round/{id}/{round}"}
     ],
+    "link_check": {"health_tool": "seurat_link_health"},
     "isolated_instance": {
       "data_env": "SEURAT_DATA_DIR",
       "port_env": "SEURAT_PORT"

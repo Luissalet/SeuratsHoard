@@ -3,7 +3,9 @@ review rounds, editing, versions, exports and the agent tools."""
 
 from __future__ import annotations
 
+import asyncio
 import json
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -61,6 +63,28 @@ def test_health_and_status(app_client):
     st = c.get("/api/status").json()
     assert st["llm"]["available"] is True and st["llm"]["model"] == "deepseek-v4.1-flash"
     assert c.get("/").status_code == 200
+
+
+def test_copilot_info_only_discovers_on_explicit_recheck(app_client, monkeypatch):
+    from seurat_hoard.hoard_link import where
+
+    c, _, _ = app_client
+    probes = []
+
+    def offline(*args, **kwargs):
+        probes.append(True)
+        return []
+
+    monkeypatch.setattr(where, "faustus_urls", offline)
+    response = c.get("/api/copilot/info")
+    assert probes == []
+    assert response.status_code == 200
+    assert response.json()["panel_url"] == "/api/copilot/panel.js"
+    assert response.json()["settings_url"] is None
+    assert response.json()["destination"] == "unknown"
+
+    assert c.get("/api/copilot/info?recheck=1").status_code == 503
+    assert len(probes) == 1
 
 
 def test_reference_builders_and_generation(app_client):
@@ -163,6 +187,122 @@ def test_editor_autosaves_share_one_version(app_client):
         c.put(f"/api/models/{mid}", json={"voxels": [[i % 4, 0, 0, 2]], "version_note": "editor"})
     notes = [v["note"] for v in c.get(f"/api/models/{mid}/versions").json()["versions"]]
     assert len(notes) <= 3, notes                       # empty start, the ops result, one editor run
+
+
+def test_rapid_operations_keep_distinct_restore_points(app_client, monkeypatch):
+    from seurat_hoard import store
+
+    c, _, _ = app_client
+    mid = c.post("/api/models", json={"name": "Versions", "size": [4, 4, 4]}).json()["id"]
+    monkeypatch.setattr(store, "time", SimpleNamespace(time=lambda: 1_800_000_000.0))
+    for x in range(3):
+        response = c.post(f"/api/models/{mid}/ops", json={"ops": [{"op": "voxel", "at": [x, 0, 0], "c": 1}]})
+        assert response.status_code == 200
+
+    versions = c.get(f"/api/models/{mid}/versions").json()["versions"]
+    assert [v["count"] for v in versions] == [2, 1, 0]
+    restored = c.post(f"/api/models/{mid}/restore", json={"version": versions[1]["version"]})
+    assert restored.json()["count"] == 1
+
+
+def test_failed_settings_write_leaves_previous_settings(app_client, monkeypatch):
+    from seurat_hoard import config
+
+    c, svc, _ = app_client
+    before = c.get("/api/settings").json()
+
+    def fail_write(path, data):
+        raise OSError("simulated settings write failure")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(config, "write_json_atomic", fail_write)
+        with pytest.raises(OSError, match="simulated settings write failure"):
+            c.post("/api/settings", json={"colors": 31})
+
+    assert c.get("/api/settings").json() == before
+    assert config.Settings(svc.config.settings_path).get() == before
+    c.post("/api/settings", json={"max_side": 40}).raise_for_status()
+    assert config.Settings(svc.config.settings_path)["colors"] == before["colors"]
+
+
+def test_failed_reference_index_write_leaves_no_upload(app_client, monkeypatch):
+    from seurat_hoard import store
+
+    c, svc, _ = app_client
+    png = sprite_png()
+    existing = c.post("/api/references", content=png).json()
+    before = sorted(path.name for path in svc.store.refs_dir.iterdir())
+
+    def fail_index_write(path, data):
+        raise OSError("simulated reference index write failure")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "write_json_atomic", fail_index_write)
+        with pytest.raises(OSError, match="simulated reference index write failure"):
+            c.post("/api/references", content=png)
+
+    assert c.get("/api/references").json()["references"] == [existing]
+    assert sorted(path.name for path in svc.store.refs_dir.iterdir()) == before
+    assert c.get(f"/references/{existing['id']}").content == png
+
+
+def test_reference_upload_stops_at_existing_byte_limit(app_client, monkeypatch):
+    from httpx import ASGITransport, AsyncClient
+
+    from seurat_hoard import images
+
+    c, svc, _ = app_client
+    monkeypatch.setattr(images, "MAX_BYTES", 4)
+    chunks = []
+
+    async def upload():
+        for chunk in (b"abc", b"def", b"ghi"):
+            chunks.append(chunk)
+            yield chunk
+
+    async def post():
+        async with AsyncClient(transport=ASGITransport(app=c.app), base_url="http://127.0.0.1:5250") as client:
+            return await client.post("/api/references", content=upload())
+
+    response = asyncio.run(post())
+    assert response.status_code == 413 and response.json()["code"] == "too_big"
+    assert chunks == [b"abc", b"def"]
+    assert not list(svc.store.refs_dir.iterdir())
+
+
+def test_shutdown_cancels_waiting_generation(app_client, monkeypatch):
+    c, svc, _ = app_client
+    generator = svc.generator
+    started = threading.Event()
+    release = threading.Event()
+
+    def run(job):
+        started.set()
+        assert release.wait(5)
+
+    monkeypatch.setattr(generator, "run", run)
+    monkeypatch.setattr(svc.config, "background", True)
+    generator.start()
+    try:
+        running = c.post("/api/generate", json={"prompt": "First fixture"}).json()["job_id"]
+        assert started.wait(5)
+        waiting = c.post("/api/generate", json={"prompt": "Second fixture"}).json()["job_id"]
+        assert generator.get(waiting).status == "queued"
+
+        svc.stop()
+
+        assert generator.get(running).cancel.is_set()
+        waiting_job = c.get(f"/api/jobs/{waiting}").json()
+        assert waiting_job["status"] == "cancelled" and waiting_job["finished"] > 0
+        assert c.post("/api/generate", json={"prompt": "Late fixture"}).status_code == 503
+    finally:
+        release.set()
+        svc.stop()
+        for thread in generator._threads:
+            thread.join(5)
+
+    assert generator.get(running).status == "cancelled"
+    assert not c.get("/api/health").json()["generating"]
 
 
 def test_a_model_failure_keeps_the_starting_model(app_client):

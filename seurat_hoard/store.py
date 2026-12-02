@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from .errors import SeuratError
-from .hoard_link.atomic import read_json, write_json_atomic
+from .hoard_link.atomic import read_json, write_bytes_atomic, write_json_atomic
 from .hoard_link.ids import new_id
 from .images import load
 from .voxels import VoxelModel
@@ -87,7 +87,10 @@ class Store:
                     prev = None
                 if isinstance(prev, dict):
                     prev["version_note"] = prev.get("version_note") or version_note or ""
-                    write_json_atomic(vdir / f"{int(time.time() * 1000)}.json", prev)
+                    version = int(time.time() * 1000)
+                    if latest is not None and latest.stem.isdecimal():
+                        version = max(version, int(latest.stem) + 1)
+                    write_json_atomic(vdir / f"{version}.json", prev)
                 for old in sorted(vdir.glob("*.json"))[:-KEEP_VERSIONS]:
                     old.unlink(missing_ok=True)
             model.updated = time.time()
@@ -136,13 +139,18 @@ class Store:
         fmt = (Image.open(io.BytesIO(data)).format or "PNG").upper()
         ext = REF_EXT.get(fmt, "png")
         rid = new_id("r")
+        path = self.refs_dir / f"{rid}.{ext}"
         with self._lock:
-            (self.refs_dir / f"{rid}.{ext}").write_bytes(data)
             index = self._index()
-            meta = {"id": rid, "name": (name or f"referencia {len(index) + 1}")[:120], "file": f"{rid}.{ext}",
+            meta = {"id": rid, "name": (name or f"referencia {len(index) + 1}")[:120], "file": path.name,
                     "width": img.width, "height": img.height, "bytes": len(data), "added": time.time()}
             index[rid] = meta
-            write_json_atomic(self.refs_dir / "index.json", index)
+            write_bytes_atomic(path, data)
+            try:
+                write_json_atomic(self.refs_dir / "index.json", index)
+            except OSError:
+                path.unlink(missing_ok=True)
+                raise
         return meta
 
     def references(self) -> list[dict[str, Any]]:

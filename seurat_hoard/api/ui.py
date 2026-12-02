@@ -11,7 +11,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 
-from .. import lit, sheets
+from .. import images, lit, sheets
 from ..agent_tools import TOOLS_BY_NAME, export_model, round_model, spin_file
 from ..errors import SeuratError
 from ..exporters import FORMATS, from_vox, import_model
@@ -173,8 +173,12 @@ def references(request: Request):
 
 @router.post("/api/references")
 async def add_reference(request: Request, name: str = ""):
-    data = await request.body()
-    return services(request).store.add_reference(data, name)
+    data = bytearray()
+    async for chunk in request.stream():
+        if len(data) + len(chunk) > images.MAX_BYTES:
+            raise SeuratError("too_big", "The picture is larger than 25 MB.")
+        data.extend(chunk)
+    return services(request).store.add_reference(bytes(data), name)
 
 
 @router.get("/references/{ref_id}")

@@ -371,9 +371,11 @@ class Generator:
     def stop(self) -> None:
         with self._cv:
             self._stop = True
+            for job in self.jobs.values():
+                if job.status in ("queued", "running"):
+                    self._cancel(job)
+            self._queue.clear()
             self._cv.notify_all()
-        for job in self.jobs.values():
-            job.cancel.set()
 
     def submit(self, params: dict[str, Any]) -> Job:
         refs = params.get("references") or []
@@ -392,12 +394,14 @@ class Generator:
         if params.get("start") == "current" and not params.get("into"):
             raise SeuratError("invalid", "start=current needs into (the model to refine).")
         job = Job(id=new_id("g"), params=params)
-        job.say("en cola")
         with self._cv:
+            if self._stop:
+                raise SeuratError("unavailable", "The generation service is stopping.")
+            job.say("en cola")
             self.jobs[job.id] = job
             self._queue.append(job.id)
+            self._prune()
             self._cv.notify_all()
-        self._prune()
         return job
 
     def get(self, job_id: str) -> Job:
@@ -407,18 +411,26 @@ class Generator:
         return job
 
     def cancel(self, job_id: str) -> Job:
-        job = self.get(job_id)
+        with self._cv:
+            job = self.get(job_id)
+            self._cancel(job)
+            return job
+
+    @staticmethod
+    def _cancel(job: Job) -> None:
         job.cancel.set()
         if job.status == "queued":
-            job.status = "cancelled"
+            job.status, job.finished = "cancelled", time.time()
             job.say("cancelado")
-        return job
 
     def list(self) -> list[dict[str, Any]]:
-        return [j.to_dict() for j in sorted(self.jobs.values(), key=lambda j: -j.created)]
+        with self._cv:
+            jobs = sorted(self.jobs.values(), key=lambda j: -j.created)
+        return [j.to_dict() for j in jobs]
 
     def busy(self) -> bool:
-        return any(j.status in ("queued", "running") for j in self.jobs.values())
+        with self._cv:
+            return any(j.status in ("queued", "running") for j in self.jobs.values())
 
     def _prune(self, keep: int = 30) -> None:
         done = sorted((j for j in self.jobs.values() if j.status not in ("queued", "running")), key=lambda j: j.created)
@@ -433,13 +445,14 @@ class Generator:
                 if self._stop:
                     return
                 job_id = self._queue.pop(0)
-            job = self.jobs.get(job_id)
-            if not job or job.status == "cancelled":
-                continue
-            job.status = "running"
+                job = self.jobs.get(job_id)
+                if not job or job.status == "cancelled":
+                    continue
+                job.status = "running"
             try:
                 self.run(job)
-                job.status = "cancelled" if job.cancel.is_set() else "done"
+                with self._cv:
+                    job.status = "cancelled" if job.cancel.is_set() else "done"
             except SeuratError as exc:
                 job.status, job.error = "failed", exc.message
                 job.say("error: " + exc.message)

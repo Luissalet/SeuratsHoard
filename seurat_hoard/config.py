@@ -120,9 +120,9 @@ class Settings:
                     continue
                 data[key] = value
             data = normalize(data)
-            self._data = data
             write_json_atomic(self.path, data)
-        return self.get()
+            self._data = data
+            return copy.deepcopy(data)
 
 
 def _clamp(v: Any, lo: float, hi: float, kind=int):

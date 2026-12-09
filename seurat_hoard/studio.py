@@ -72,6 +72,25 @@ def pose_strip_image(service: Services, args: PoseStripArgs) -> dict:
     return {"frames": len(args.model_ids), "_image": {"mime": "image/png", "data": base64.b64encode(png).decode("ascii")}}
 
 
+class TransformArgs(BaseModel):
+    model_id: str
+    operation: Literal["rotate_left", "rotate_right", "trim"]
+
+
+def transform(service: Services, args: TransformArgs) -> dict:
+    model = service.store.get(args.model_id)
+    if args.operation == "trim":
+        bounds = model.bounds()
+        if bounds is None or bounds == [[0, 0, 0], [side - 1 for side in model.size]]:
+            return model.to_dict(voxels=False)
+        lower, upper = bounds
+        model.grid = model.grid[tuple(slice(lo, hi + 1) for lo, hi in zip(lower, upper))].copy()
+    else:
+        turns = 1 if args.operation == "rotate_left" else -1
+        model.grid = np.rot90(model.grid, turns, axes=(0, 2)).copy()
+    return service.store.save(model, version_note=args.operation).to_dict(voxels=False)
+
+
 TOOLS = [
     Tool("model_compose", "Overlay one saved model on another and save a new model with a combined palette. "
          "Offset is in voxels on X, Y, Z. Turn rotates the added model around Y before placing it.",
@@ -79,4 +98,6 @@ TOOLS = [
     Tool("model_pose_strip", "Render saved models in the supplied order as a transparent PNG strip. "
          "Each frame uses the same voxel scale and cell size.",
          PoseStripArgs, ann(read_only=True), pose_strip_image, capped=False),
+    Tool("model_transform", "Rotate a whole model around Y or trim its empty margins. The previous grid remains a version.",
+         TransformArgs, ann(), transform),
 ]

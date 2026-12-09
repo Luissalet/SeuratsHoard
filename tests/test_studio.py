@@ -51,3 +51,20 @@ def test_pose_strip_keeps_frame_scale_and_order(app_client):
     outcome = client.post("/api/agent/call", headers={"Authorization": f"Bearer {service.token}"},
                           json={"name": "model_pose_strip", "arguments": arguments}).json()
     assert base64.b64decode(outcome["_image"]["data"]) == response.content
+
+
+def test_transform_preserves_previous_grids_as_versions(app_client):
+    client, service, _ = app_client
+    model = service.create_model("Piece", (5, 6, 8))
+    model.grid[2, 1, 3] = 1
+    model.grid[4, 3, 6] = 2
+    service.store.save(model)
+    result = client.post("/api/studio/transform", json={"model_id": model.id, "operation": "trim"})
+    assert result.json()["size"] == [3, 3, 4]
+    assert service.store.get(model.id).voxel_list() == [[0, 0, 0, 1], [2, 2, 3, 2]]
+    outcome = client.post("/api/agent/call", headers={"Authorization": f"Bearer {service.token}"},
+                          json={"name": "model_transform", "arguments": {
+                              "model_id": model.id, "operation": "rotate_left"}})
+    assert outcome.json()["size"] == [4, 3, 3]
+    assert service.store.get(model.id).voxel_list() == [[0, 2, 2, 2], [3, 0, 0, 1]]
+    assert len(service.store.versions(model.id)) == 3

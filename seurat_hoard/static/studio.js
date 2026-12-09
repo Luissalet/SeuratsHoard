@@ -86,15 +86,15 @@ async function exportPoses() {
   addFrame(state.model?.id);
   const next = models.find(({ id }) => id !== state.model?.id);
   if (next) addFrame(next.id);
-  const views = [['front', 'Frente', 'Front'], ['left', 'Izquierda', 'Left'], ['back', 'Detr?s', 'Back'],
+  const views = [['front', 'Frente', 'Front'], ['left', 'Izquierda', 'Left'], ['back', 'Detrás', 'Back'],
     ['right', 'Derecha', 'Right'], ['top', 'Arriba', 'Top']];
   const view = el('select', {}, views.map(([value, es, en]) => el('option', { value, text: tr(es, en) })));
   const add = el('button', { type: 'button', class: 'btn small', onclick: () => addFrame() },
-    tr('A?adir fotograma', 'Add frame'));
+    tr('Añadir fotograma', 'Add frame'));
   studioDialog(tr('Tira de poses', 'Pose strip'), [field(tr('Vista', 'View'), view), frames, add],
     tr('Descargar PNG', 'Download PNG'), async () => {
       const modelIds = Array.from(frames.querySelectorAll('select'), (select) => select.value);
-      if (!modelIds.length) throw Error(tr('A?ade al menos un fotograma.', 'Add at least one frame.'));
+      if (!modelIds.length) throw Error(tr('Añade al menos un fotograma.', 'Add at least one frame.'));
       await flushSave();
       if (state.saveError) throw Error(tr('Guarda el modelo antes de exportar.', 'Save the model before exporting.'));
       const response = await fetch('/api/studio/pose-strip', { method: 'POST',
@@ -110,9 +110,30 @@ async function exportPoses() {
     });
 }
 
+function transformModel() {
+  const { state, flushSave, openModel } = window.seurat;
+  const id = state.model?.id;
+  if (!id) return;
+  const actions = [
+    ['rotate_left', 'Girar 90° a la izquierda', 'Turn 90° left'],
+    ['rotate_right', 'Girar 90° a la derecha', 'Turn 90° right'],
+    ['trim', 'Recortar márgenes vacíos', 'Trim empty margins'],
+  ];
+  const operation = el('select', {}, actions.map(([value, es, en]) => el('option', { value, text: tr(es, en) })));
+  studioDialog(tr('Transformar modelo', 'Transform model'), field(tr('Operación', 'Operation'), operation),
+    tr('Aplicar', 'Apply'), async () => {
+      await flushSave();
+      if (state.saveError) throw Error(tr('Guarda el modelo antes de transformar.', 'Save the model before transforming.'));
+      await api('/api/studio/transform', { method: 'POST', body: { model_id: id, operation: operation.value } });
+      await openModel(id);
+    });
+}
+
 export function mountStudio() {
   $('btn-import').before(el('button', { id: 'btn-compose', class: 'btn small',
     onclick: () => compose().catch(fail) }, tr('Componer', 'Compose')));
+  $('btn-import').before(el('button', { id: 'btn-transform', class: 'btn small',
+    onclick: transformModel }, tr('Transformar', 'Transform')));
   $('pane-export').append(el('button', { id: 'btn-pose-strip', class: 'btn',
     onclick: () => exportPoses().catch(fail) }, tr('Tira de poses PNG', 'PNG pose strip')));
 }

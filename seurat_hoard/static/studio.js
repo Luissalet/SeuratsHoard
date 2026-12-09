@@ -68,7 +68,51 @@ async function compose() {
   });
 }
 
+async function exportPoses() {
+  const { state, flushSave } = window.seurat;
+  const { models } = await api('/api/models');
+  if (!models.length) return;
+  const frames = el('div');
+  const choices = models.map(({ id, name }) => el('option', { value: id, text: name }));
+  const addFrame = (id) => {
+    const select = el('select', { 'aria-label': tr('Modelo del fotograma', 'Frame model') },
+      choices.map((option) => option.cloneNode(true)));
+    if (id) select.value = id;
+    const row = el('div', { class: 'grid2' }, field(tr('Modelo del fotograma', 'Frame model'), select));
+    row.append(el('button', { type: 'button', class: 'btn small', onclick: () => row.remove() },
+      tr('Quitar', 'Remove')));
+    frames.append(row);
+  };
+  addFrame(state.model?.id);
+  const next = models.find(({ id }) => id !== state.model?.id);
+  if (next) addFrame(next.id);
+  const views = [['front', 'Frente', 'Front'], ['left', 'Izquierda', 'Left'], ['back', 'Detr?s', 'Back'],
+    ['right', 'Derecha', 'Right'], ['top', 'Arriba', 'Top']];
+  const view = el('select', {}, views.map(([value, es, en]) => el('option', { value, text: tr(es, en) })));
+  const add = el('button', { type: 'button', class: 'btn small', onclick: () => addFrame() },
+    tr('A?adir fotograma', 'Add frame'));
+  studioDialog(tr('Tira de poses', 'Pose strip'), [field(tr('Vista', 'View'), view), frames, add],
+    tr('Descargar PNG', 'Download PNG'), async () => {
+      const modelIds = Array.from(frames.querySelectorAll('select'), (select) => select.value);
+      if (!modelIds.length) throw Error(tr('A?ade al menos un fotograma.', 'Add at least one frame.'));
+      await flushSave();
+      if (state.saveError) throw Error(tr('Guarda el modelo antes de exportar.', 'Save the model before exporting.'));
+      const response = await fetch('/api/studio/pose-strip', { method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model_ids: modelIds, view: view.value }) });
+      if (!response.ok) throw Error((await response.json()).error);
+      const url = URL.createObjectURL(await response.blob());
+      const link = el('a', { href: url, download: 'poses.png' });
+      document.body.append(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    });
+}
+
 export function mountStudio() {
   $('btn-import').before(el('button', { id: 'btn-compose', class: 'btn small',
     onclick: () => compose().catch(fail) }, tr('Componer', 'Compose')));
+  $('pane-export').append(el('button', { id: 'btn-pose-strip', class: 'btn',
+    onclick: () => exportPoses().catch(fail) }, tr('Tira de poses PNG', 'PNG pose strip')));
 }

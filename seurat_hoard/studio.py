@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import base64
 from typing import Literal
 
 import numpy as np
-from pydantic import BaseModel
+from PIL import Image
+from pydantic import BaseModel, Field
 
 from .errors import SeuratError
 from .hoard_link.agentkit import Tool, ann
+from .render import ortho, png_bytes
 from .services import Services
 from .voxels import VoxelModel
 
@@ -47,8 +50,33 @@ def compose(service: Services, args: ComposeArgs) -> dict:
     return {**result.to_dict(voxels=False), "uri": f"hoard://seurat/model/{result.id}"}
 
 
+class PoseStripArgs(BaseModel):
+    model_ids: list[str] = Field(min_length=1, description="Saved models in frame order; repeats are allowed.")
+    view: Literal["front", "left", "back", "right", "top"] = "front"
+
+
+def pose_strip(service: Services, args: PoseStripArgs) -> bytes:
+    models = [service.store.get(model_id) for model_id in args.model_ids]
+    scale = max(1, min(8, 320 // max(max(model.size) for model in models)))
+    frames = [ortho(model, args.view, scale=scale, shade=False) for model in models]
+    width = max(frame.width for frame in frames)
+    height = max(frame.height for frame in frames)
+    strip = Image.new("RGBA", (width * len(frames), height))
+    for index, frame in enumerate(frames):
+        strip.paste(frame, (index * width, height - frame.height))
+    return png_bytes(strip)
+
+
+def pose_strip_image(service: Services, args: PoseStripArgs) -> dict:
+    png = pose_strip(service, args)
+    return {"frames": len(args.model_ids), "_image": {"mime": "image/png", "data": base64.b64encode(png).decode("ascii")}}
+
+
 TOOLS = [
     Tool("model_compose", "Overlay one saved model on another and save a new model with a combined palette. "
          "Offset is in voxels on X, Y, Z. Turn rotates the added model around Y before placing it.",
          ComposeArgs, ann(draft_safe=True), compose),
+    Tool("model_pose_strip", "Render saved models in the supplied order as a transparent PNG strip. "
+         "Each frame uses the same voxel scale and cell size.",
+         PoseStripArgs, ann(read_only=True), pose_strip_image, capped=False),
 ]

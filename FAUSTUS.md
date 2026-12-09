@@ -218,6 +218,8 @@ images). Connector preset: its own `faustus-plugin.json`.
   `sheets.py`; lit renders and spins `lit.py`; scenes by parts `scene.py`; round snapshots `rounds.py` (files in
   `data/renders/`); model client `llm.py`; UI in `static/` (three.js r170 vendored).
 
+Family addresses (wave C, 09-12-2026): `x-family.open` maps `hoard://seurat/model/<id>` (and `export`) to `/#/model/<id>`, which the page reads at start and on hash change; the open model carries `<hoard-related>` served by `seurat_hoard/family_related.py` (question = stored name, personal scope imposed). Tests: `tests/test_family_addresses.py`.
+
 ## Skills for the agents that connect
 
 Seurat takes from the skill library of the family's workspace the procedures its work needs (3D assets for the web, Blender assets, composing images, verifying a result) and hands them to every agent that connects: they are named in what the agent reads on connecting, read with `skills_list` and `skill_read`, and offered as prompts. The `skills` block of `faustus-plugin.json` says which; the copies live in `data/skills/` and follow the library when a skill is improved there.

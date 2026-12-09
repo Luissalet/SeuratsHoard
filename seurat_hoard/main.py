@@ -11,7 +11,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 
-from . import APP_ID, SERVICE, __version__
+from . import APP_ID, SERVICE, __version__, family_related
 from .api import ROUTERS
 from .config import Config
 from .errors import SeuratError
@@ -59,6 +59,7 @@ def create_app(config: Config | None = None, services: Services | None = None) -
     app.include_router(health_router(SERVICE, __version__, extra=lambda: _health(app)))
     for router in ROUTERS:
         app.include_router(router)
+    family_related.install(app)         # model addresses: "Related across the family" on the open model
     install_pwa(app, name="Seurat's Hoard", short_name="Seurat", theme="#16141c", background="#16141c", cache="seurats-hoard-assets",
                 lang="es", static_dir=STATIC_DIR, version=__version__)
     install_spa(app, STATIC_DIR)

@@ -282,6 +282,23 @@ $('preview-close').addEventListener('click', async () => {
   } catch (err) { fail(err); }
 });
 
+// ---------------------------------------------------------------- the model's address: #/model/<id>
+const routeModel = () => { const m = /^#\/model\/([A-Za-z0-9_-]{1,64})$/.exec(location.hash); return m ? m[1] : null; };
+function setRoute(id) {
+  const hash = id ? `#/model/${id}` : '';
+  if (location.hash !== hash) history.replaceState(null, '', hash || location.pathname + location.search);
+}
+function drawRelated(m) {
+  const box = $('related');
+  if (!box) return;
+  box.setAttribute('item-title', m.name);
+  box.setAttribute('uri', `hoard://seurat/model/${m.id}`);
+}
+window.addEventListener('hashchange', () => {
+  const id = routeModel();
+  if (id && (!state.model || state.model.id !== id)) openModel(id).catch((err) => { setRoute(state.model && state.model.id); fail(err); });
+});
+
 async function openModel(id, { keepCamera = false, quiet = false } = {}) {
   if (state.model && state.model.id !== id) await flushSave();
   closePreviewBar();
@@ -291,6 +308,7 @@ async function openModel(id, { keepCamera = false, quiet = false } = {}) {
   clearTimeout(state.saveTimer);
   editor.load(m, { keepCamera });
   store('model', m.id);
+  setRoute(m.id); drawRelated(m);
   if (!state.models.find((x) => x.id === m.id)) await refreshModels();
   renderModelSelect();
   renderPalette();
@@ -510,7 +528,8 @@ async function start() {
     if (!list.length) {
       await createModel('Sin título', (state.settings && state.settings.new_size) || [32, 32, 32]);
     } else {
-      const last = store('model');
+      const wanted = routeModel();      // an address (#/model/<id>) wins over the last model opened here
+      const last = list.find((m) => m.id === wanted) ? wanted : store('model');
       await openModel(list.find((m) => m.id === last) ? last : list[0].id);
     }
   } catch (err) { fail(err); }

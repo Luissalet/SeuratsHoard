@@ -56,6 +56,8 @@ Settings cover reference size and colours, review rounds, reasoning effort and t
 
 ## Connection with Faustus and the Hub
 
+**Family addresses.** `faustus-plugin.json` declares `x-family.open`, so the Hub's palette and search open the exact item: `hoard://seurat/model/<id>` (and `hoard://seurat/export/<id>` for what it exported) opens the model at `/#/model/<id>`; the page keeps that address while it is open. The open model shows **Relacionado en la familia**: what the other Hoards hold about it (saved links, designs, posts). The server builds the question from the stored name only (plus the collection where there is one), always in the personal sphere, whatever the page sends; an unknown item asks nothing.
+
 The plugin manifest is `faustus-plugin.json`. The Faustus icon opens the shared copilot panel when available (`HOARD_COPILOT=0` disables it). The stdio MCP bridge (`mcp_server.py`) connects to the local app. `SEURAT_URL` sets its address and `SEURAT_TOKEN_FILE` points it to the app’s credential file (`mcp-token` in the data folder by default). `SEURAT_TOKEN` can supply the credential directly. Set `SEURAT_BRIDGE_AUTOSTART=0` to disable automatic startup by a direct bridge.
 
 HTTP integrations can check `GET /api/health`, discover tools and argument schemas with `GET /api/agent/tools`, and call them with `POST /api/agent/call` and the app’s Bearer credential. The app’s tools are grouped below.

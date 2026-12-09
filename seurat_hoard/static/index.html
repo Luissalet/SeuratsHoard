@@ -94,6 +94,7 @@
         <p class="pane-tip">El papel de cada imagen decide cómo se usa al generar. Haz clic en una para ver cómo la lee el modelo.</p>
         <div class="empty" id="refs-empty" hidden>Aún no hay referencias.</div>
         <div class="ref-grid" id="ref-grid"></div>
+        <hoard-related id="related" lang="es" limit="6"></hoard-related>
       </section>
 
       <!-- Generar -->
@@ -322,6 +323,7 @@
 
   <div class="toasts" id="toasts" aria-live="polite"></div>
   <div class="dropveil" id="dropveil" hidden><div>Suelta para subir las imágenes<br><small>(.vox o .schem para importar un modelo)</small></div></div>
+  <script type="module" src="/api/family/related.js"></script>
   <script type="module" src="/app.js"></script>
 </body>
 </html>

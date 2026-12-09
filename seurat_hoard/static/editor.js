@@ -3,6 +3,7 @@
 // Axes as in the server: x right, y up, z towards the viewer. A voxel (x, y, z) fills [x, x+1] x [y, y+1] x [z, z+1].
 
 import * as THREE from 'three';
+import { mountStudio } from './studio.js';
 import { OrbitControls } from '/vendor/three/OrbitControls.js';
 
 export const TOOLS = {
@@ -65,6 +66,7 @@ export class Editor {
     this._meshDirty = true;
     this._hoverEvent = null;
     this._init();
+    mountStudio();
   }
 
   // ---------------------------------------------------------------- set-up

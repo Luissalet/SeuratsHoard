@@ -15,6 +15,7 @@ from .. import images, lit, sheets
 from ..agent_tools import TOOLS_BY_NAME, export_model, round_model, spin_file
 from ..errors import SeuratError
 from ..exporters import FORMATS, from_vox, import_model
+from ..family_related import address, model_uri
 from ..images import index_picture, thumbnail_png
 from ..render import png_bytes, render
 from .deps import services, tool
@@ -68,7 +69,7 @@ def status(request: Request):
 # ---------------------------------------------------------------------------------------------------------- models
 @router.get("/api/models")
 def models(request: Request):
-    return {"models": services(request).store.list_models()}
+    return {"models": [{**m, "uri": model_uri(m["id"])} for m in services(request).store.list_models()]}
 
 
 @router.post("/api/models")
@@ -78,7 +79,7 @@ def create(request: Request, body: CreateBody):
 
 @router.get("/api/models/{model_id}")
 def get_model(request: Request, model_id: str):
-    return services(request).store.get(model_id).to_dict()
+    return {**services(request).store.get(model_id).to_dict(), "uri": model_uri(model_id)}
 
 
 @router.put("/api/models/{model_id}")
@@ -109,7 +110,8 @@ def delete(request: Request, model_id: str):
 
 @router.get("/api/models/{model_id}/versions")
 def versions(request: Request, model_id: str):
-    return {"versions": services(request).store.versions(model_id)}
+    return {"versions": [{**v, "uri": address("version", model_id, v["version"])}
+                         for v in services(request).store.versions(model_id)]}
 
 
 @router.post("/api/models/{model_id}/restore")
@@ -168,7 +170,8 @@ async def import_vox(request: Request, name: str = "modelo importado"):
 # ---------------------------------------------------------------------------------------------------------- references
 @router.get("/api/references")
 def references(request: Request):
-    return {"references": services(request).store.references()}
+    return {"references": [{**r, "uri": address("reference", r["id"])}
+                           for r in services(request).store.references()]}
 
 
 @router.post("/api/references")

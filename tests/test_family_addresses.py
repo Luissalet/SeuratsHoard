@@ -17,12 +17,17 @@ from .test_app import app_client  # noqa: F401 - the app fixture
 
 ROOT = Path(__file__).resolve().parent.parent
 HUB = Path(os.environ.get("HOARD_HUB_DIR") or ROOT.parent / "Hoard Hub")
-STATIC = ROOT / "seurat_hoard" / "static"
 
 # (uri, locator, path expected under the app's address)
 CASES = [
     ("hoard://seurat/model/ab12cd34ef", None, "/#/model/ab12cd34ef"),
-    ("hoard://seurat/export/ab12cd34ef", None, "/#/model/ab12cd34ef"),
+    ("hoard://seurat/export/ab12cd34ef", None, "/#/export/ab12cd34ef"),
+    ("hoard://seurat/export/ab12cd34ef/glb", None, "/#/export/ab12cd34ef/glb"),
+    ("hoard://seurat/reference/ref1", None, "/#/reference/ref1"),
+    ("hoard://seurat/reference/ref1", "frames", "/#/reference/ref1/frames"),
+    ("hoard://seurat/version/ab12cd34ef/123", None, "/#/version/ab12cd34ef/123"),
+    ("hoard://seurat/generation/gen1", None, "/#/generation/gen1"),
+    ("hoard://seurat/round/gen1/0", None, "/#/round/gen1/0"),
     ("hoard://seurat/model/ab12cd34ef#anything", None, "/#/model/ab12cd34ef"),
 ]
 NOT_LINKED = ["hoard://seurat/palette/p1", "hoard://seurat/model/a/b"]
@@ -85,7 +90,7 @@ def memory(monkeypatch):
 def test_open_patterns_are_valid_for_the_hub(tmp_path):
     declared = _manifest()["x-family"]["open"]
     answer = _hub_resolve(tmp_path, [])
-    assert answer["errors"] == [] and answer["patterns"] == len(declared) == 2
+    assert answer["errors"] == [] and answer["patterns"] == len(declared) == len(CASES) - 1
     assert declared[0] == {"uri": family_related.URI_PREFIX + "{id}", "path": family_related.OPEN_PATH}
 
 
@@ -101,18 +106,30 @@ def test_each_uri_opens_the_exact_page(tmp_path):
 
 def test_the_route_exists_in_the_interface(app_client):
     c, _, _ = app_client
-    app = (STATIC / "app.js").read_text(encoding="utf-8")
-    assert "/^#\\/model\\/([A-Za-z0-9_-]{1,64})$/.exec(location.hash)" in app       # the address is read...
-    assert "const wanted = routeModel();" in app and "addEventListener('hashchange'" in app   # ...at start and on change
-    assert "setRoute(m.id); drawRelated(m);" in app                                 # ...and written when a model opens
     page = c.get("/")
     assert page.status_code == 200 and '<hoard-related id="related"' in page.text
-    assert '<script type="module" src="/api/family/related.js"></script>' in page.text
-    script = c.get("/api/family/related.js")
-    assert script.status_code == 200 and "customElements.define" in script.text
-    model = c.post("/api/models", json={"name": "casa inventada", "size": [8, 8, 8]}).json()
-    assert family_related.ID_RE.match(model["id"])                                  # what the route's pattern accepts
-    assert c.get(f"/api/models/{model['id']}").json()["name"] == "casa inventada"
+    assert page.text.index('id="related"') < page.text.index('class="side"')
+    for script in ("related", "uri-links"):
+        response = c.get(f"/api/family/{script}.js")
+        assert response.status_code == 200
+        assert response.headers["content-type"].startswith("application/javascript")
+        assert "customElements.define" in response.text
+    model = c.post("/api/models", json={"name": "Casa inventada", "size": [8, 8, 8]}).json()
+    ident = model["id"]
+    assert family_related.ID_RE.fullmatch(ident)
+    assert c.get(f"/api/models/{ident}").json()["uri"] == f"hoard://seurat/model/{ident}"
+    assert c.get("/api/models").json()["models"][0]["uri"] == f"hoard://seurat/model/{ident}"
+    c.put(f"/api/models/{ident}", json={"name": "Casa de ensayo"})
+    [version] = c.get(f"/api/models/{ident}/versions").json()["versions"]
+    assert version["uri"] == f"hoard://seurat/version/{ident}/{version['version']}"
+
+
+def test_manifest_addresses_stand_alone():
+    declared = _manifest()["x-family"]["open"]
+    assert {row["path"].split("/")[2] for row in declared} == {
+        "model", "reference", "version", "generation", "round", "export",
+    }
+    assert len({(row["uri"], row.get("locator")) for row in declared}) == len(declared)
 
 
 def test_related_asks_the_model_name_in_the_personal_scope(app_client, memory):
@@ -126,6 +143,7 @@ def test_related_asks_the_model_name_in_the_personal_scope(app_client, memory):
     [asked] = memory
     assert asked["query"] == "casa inventada"
     assert asked["scope"] == {"sphere": "personal"}
+    assert asked["timeout_s"] == family_related.RELATED_TIMEOUT_S
     assert [item["uri"] for item in body["items"]] == ["hoard://links/link/l1"]     # no own items, no other sphere
 
 
@@ -137,3 +155,34 @@ def test_an_unknown_or_untitled_model_asks_nothing(app_client, memory):
         body = c.get("/api/family/related", params={"uri": uri, "title": "A page title", "text": "page text"}).json()
         assert body["reason"] == "no_query" and body["items"] == []
     assert memory == []
+
+@pytest.mark.parametrize("value", ["", "javascript:void(0)", "https://fixtures.invalid/item", "//localhost/item",
+                                 "http://localhost@fixtures.invalid/item", "http://localhost:invalid"])
+def test_nonlocal_related_links_are_ignored(value):
+    assert not family_related.local_url(value)
+
+
+def test_related_strips_foreign_destinations(app_client, memory, monkeypatch):
+    c, _, _ = app_client
+    monkeypatch.setattr(fam_related, "_apps", lambda timeout: {
+        "links": {"name": "Fixture", "url": "https://fixtures.invalid/item"},
+    })
+    model = c.post("/api/models", json={"name": "Invented house", "size": [8, 8, 8]}).json()
+    response = c.get("/api/family/related", params={"uri": family_related.model_uri(model["id"])})
+    assert response.json()["apps"] == [{"app": "links", "name": "Fixture", "url": "", "count": 1}]
+
+
+def test_unavailable_memory_is_distinct_from_no_matches(app_client, monkeypatch):
+    c, _, _ = app_client
+    fam_related.forget()
+    model = c.post("/api/models", json={"name": "Invented castle", "size": [8, 8, 8]}).json()
+    params = {"uri": family_related.model_uri(model["id"])}
+    monkeypatch.setattr(fam_related._know, "recall", lambda *a, **k: {"ok": False, "error": {"kind": "timeout"}})
+    failed = c.get("/api/family/related", params=params).json()
+    assert failed["ok"] is False
+    fam_related.forget()
+    monkeypatch.setattr(fam_related._know, "recall", lambda *a, **k: {"ok": True, "result": {"hits": []}})
+    monkeypatch.setattr(fam_related, "_apps", lambda timeout: {})
+    empty = c.get("/api/family/related", params=params).json()
+    assert empty["ok"] is True and empty["items"] == []
+    fam_related.forget()

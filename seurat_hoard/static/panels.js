@@ -19,7 +19,7 @@ let ctx;
 const refs = { list: [], roles: store('roles') || {}, sheets: store('sheets') || {} };
 const job = { id: null, data: null, timer: null, watching: false, started: 0 };
 
-export function initPanels(context) {
+export function initPanels(context, { resume = true } = {}) {
   ctx = context;
   initTabs();
   initReferences();
@@ -32,27 +32,78 @@ export function initPanels(context) {
   if (ctx.state.status) { renderLlm(ctx.state.status); fillSettings(ctx.state.status.settings, true); }
   ctx.bus.addEventListener('model', () => { renderDest(); refreshExport(); });
   ctx.bus.addEventListener('saved', () => refreshExport());
-  loadReferences();
-  resumeJob();
+  const initialReferences = loadReferences();
+  ctx.openReference = async (id, frames, current, arrived, closed) => {
+    await initialReferences;
+    if (!current()) return false;
+    const ref = refs.list.find((r) => r.id === id);
+    if (!ref) return false;
+    ctx.showTab('refs');
+    (frames ? showFrames : showReference)(ref, arrived).catch(fail).finally(closed);
+    return true;
+  };
+  ctx.openGeneration = async (id, current, arrived) => {
+    const data = await api(`/api/jobs/${id}`);
+    if (!current()) return false;
+    clearTimeout(job.timer);
+    Object.assign(job, { id, data, watching: false });
+    ctx.showTab('gen');
+    renderJob(data);
+    const active = data.status === 'running' || data.status === 'queued';
+    renderBusy(active);
+    if (active) job.timer = setTimeout(pollJob, 1000);
+    arrived($('job'), data.model_name || $('tab-gen').textContent.trim());
+    return true;
+  };
+  ctx.openExport = (format) => {
+    ctx.showTab('export');
+    if (!format) return $('pane-export');
+    const spin = format === 'gif' || format === 'webm';
+    if (spin) $('spin-format').value = format;
+    const row = (spin ? $('btn-spin') : document.querySelector(`[data-export="${format}"]`)).closest('.export-row');
+    row.tabIndex = -1;
+    return row;
+  };
+  if (resume) resumeJob();
 }
 
 // ================================================================= tabs
 function initTabs() {
+  const tabs = Array.from(document.querySelectorAll('.tab'));
   const show = (name) => {
-    for (const t of document.querySelectorAll('.tab')) t.classList.toggle('active', t.dataset.tab === name);
+    for (const t of tabs) {
+      const active = t.dataset.tab === name;
+      t.classList.toggle('active', active);
+      t.setAttribute('aria-selected', String(active));
+      t.tabIndex = active ? 0 : -1;
+    }
     for (const p of document.querySelectorAll('.pane')) p.classList.toggle('active', p.dataset.pane === name);
     store('tab', name);
     if (name === 'export') refreshExport(true);
     if (name === 'gen') { renderGenRefs(); ctx.loadStatus(); }
   };
-  for (const t of document.querySelectorAll('.tab')) t.addEventListener('click', () => show(t.dataset.tab));
+  for (const [index, tab] of tabs.entries()) {
+    tab.addEventListener('click', () => show(tab.dataset.tab));
+    tab.addEventListener('keydown', (event) => {
+      const targets = {
+        ArrowRight: (index + 1) % tabs.length, ArrowLeft: (index - 1 + tabs.length) % tabs.length,
+        Home: 0, End: tabs.length - 1,
+      };
+      if (!Object.hasOwn(targets, event.key)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const target = tabs[targets[event.key]];
+      show(target.dataset.tab);
+      target.focus();
+    });
+  }
   document.addEventListener('click', (e) => {
     const g = e.target.closest('[data-goto]');
     if (g) { e.preventDefault(); show(g.dataset.goto); }
   });
   ctx.showTab = show;
   const last = store('tab');
-  if (last && document.querySelector(`.tab[data-tab="${last}"]`)) show(last);
+  show(tabs.find((tab) => tab.dataset.tab === last)?.dataset.tab || 'refs');
 }
 
 const paneVisible = (name) => document.querySelector(`.pane[data-pane="${name}"]`).classList.contains('active');
@@ -111,16 +162,16 @@ function renderReferences() {
   for (const r of refs.list) {
     const role = roleOf(r.id);
     const card = el('div', { class: `ref${role !== 'none' ? ' used' : ''}${role === 'front' ? ' front' : ''}`, 'data-ref': r.id },
-      el('div', { class: 'ref-thumb checker', title: 'Ver grande y cómo la lee el modelo', onclick: () => showReference(r) },
-        el('img', { src: `/references/${r.id}/thumb.png?side=256`, alt: r.name, loading: 'lazy' }),
+      el('div', { class: 'ref-thumb checker' },
+        el('a', { class: 'ref-open', href: `#/reference/${r.id}`, title: 'Ver grande y cómo la lee el modelo' },
+          el('img', { src: `/references/${r.id}/thumb.png?side=256`, alt: r.name, loading: 'lazy' })),
         el('button', { class: 'ref-del', title: 'Borrar la referencia', 'aria-label': 'Borrar', text: '×',
           onclick: (e) => { e.stopPropagation(); deleteReference(r); } })),
       el('div', { class: 'ref-body' },
         el('div', { class: 'ref-name', title: r.name }, r.name, el('small', { text: `${r.width}×${r.height}` })),
         roleSelect(r),
-        el('button', { class: 'ref-frames', type: 'button', text: refs.sheets[r.id] ? 'Fotogramas ✓' : 'Fotogramas',
-          title: 'Leer cada fotograma de una animación o cada celda de una hoja de sprites y elegir qué lado muestra cada uno',
-          onclick: () => showFrames(r) })));
+        el('a', { class: 'ref-frames', href: `#/reference/${r.id}/frames`, text: refs.sheets[r.id] ? 'Fotogramas ✓' : 'Fotogramas',
+          title: 'Leer cada fotograma de una animación o cada celda de una hoja de sprites y elegir qué lado muestra cada uno' })));
     grid.append(card);
   }
   renderGenRefs();
@@ -155,7 +206,7 @@ async function deleteReference(r) {
   } catch (err) { fail(err); }
 }
 
-async function showReference(r) {
+async function showReference(r, arrived) {
   const size = el('input', { type: 'range', min: '8', max: '96', value: $('gen-size').value });
   const colors = el('input', { type: 'range', min: '2', max: '48', value: $('gen-colors').value });
   const sizeOut = el('output', { text: size.value }), colorsOut = el('output', { text: colors.value });
@@ -173,7 +224,12 @@ async function showReference(r) {
   colors.addEventListener('input', update);
   update();
   const res = await modal({
-    title: 'Referencia', wide: true,
+    title: r.name, wide: true,
+    onOpen: (dialog) => {
+      const title = dialog.querySelector('h2');
+      title.tabIndex = -1;
+      arrived?.(title, r.name);
+    },
     body: [
       el('label', { class: 'field' }, el('span', { text: 'Nombre' }), name),
       el('div', { class: 'ref-detail' },
@@ -187,6 +243,7 @@ async function showReference(r) {
     ],
     buttons: [{ label: 'Cerrar', value: null }, { label: 'Usar como frente', value: 'front' }, { label: 'Guardar', value: 'save', kind: 'primary' }],
   });
+  clearTimeout(t);
   // whatever the button, keep the size/colours chosen here
   $('gen-size').value = size.value; $('gen-colors').value = colors.value; syncOutputs();
   if (!res) return;
@@ -203,7 +260,7 @@ async function showReference(r) {
 }
 
 // ================================================================= frames of animations and sprite sheets
-async function showFrames(r) {
+async function showFrames(r, arrived) {
   const saved = refs.sheets[r.id] || {};
   const cols = el('input', { type: 'number', min: '0', max: '64', value: String(saved.cols || 0) });
   const rows = el('input', { type: 'number', min: '0', max: '64', value: String(saved.rows || 0) });
@@ -243,6 +300,11 @@ async function showFrames(r) {
   load(true);
   const res = await modal({
     title: `Fotogramas de «${r.name}»`, wide: true,
+    onOpen: (dialog) => {
+      const title = dialog.querySelector('h2');
+      title.tabIndex = -1;
+      arrived?.(title, r.name);
+    },
     body: [el('div', { class: 'frames-box' },
       el('div', { class: 'frames-grid' }, el('label', {}, 'Columnas ', cols), el('label', {}, 'Filas ', rows),
         el('small', { text: '0 = las encuentra sola' }),
@@ -503,6 +565,7 @@ async function pollJob() {
   const id = job.id;
   let data;
   try { data = await api(`/api/jobs/${id}`); } catch (err) {
+    if (id !== job.id) return;
     if (err.status === 404) { $('job').hidden = true; job.id = null; renderBusy(false); return; }
     job.timer = setTimeout(pollJob, 3000);
     return;
@@ -580,7 +643,7 @@ function renderJob(d) {
   }
   if (d.brief) {
     const det = el('details', { class: 'job-brief' }, el('summary', { text: d.params && d.params.method === 'scene' ? 'Plan de la escena' : 'Brief de diseño del modelo' }));
-    det.append(el('pre', { text: d.brief }));
+    det.append(el('pre', { text: d.brief, 'data-hoard-links': 'on' }));
     parts.push(det);
   }
   const deg = (v) => (v === null || v === undefined ? '' : `${Math.round(v)}°`);
@@ -605,8 +668,8 @@ function renderJob(d) {
     const title = isStart ? (d.params && d.params.method === 'scene' ? 'Plan de la escena' : `Inicio (${START_LABEL[(r.notes || '').replace('inicio: ', '')] || r.notes})`)
       : `${r.part && r.part !== 'escena' ? `${r.part} · ` : ''}Ronda ${r.round}`;
     const actions = r.snapshot ? el('div', { class: 'round-actions' },
-      el('button', { type: 'button', class: 'btn small', text: 'Ver en 3D', title: 'Abre esta ronda en el editor (vista previa, sin guardar)',
-        onclick: () => ctx.openPreview(d.id, r.round, title).catch(fail) }),
+      el('a', { class: 'btn small', href: `#/round/${d.id}/${r.round}`, text: 'Ver en 3D',
+        title: 'Abre esta ronda en el editor (vista previa, sin guardar)' }),
       el('button', { type: 'button', class: 'btn small', text: 'Guardar como modelo', title: 'Guarda esta ronda como un modelo nuevo',
         onclick: async () => {
           try {
@@ -646,13 +709,20 @@ function showRender(r) {
 }
 
 // ================================================================= export
-let exportStale = true;
+let previewAddress = '';
 
 function initExport() {
   for (const b of document.querySelectorAll('[data-export]')) b.addEventListener('click', () => doExport(b.dataset.export, b));
   $('btn-spin').addEventListener('click', (e) => doExport('spin', e.currentTarget));
-  $('export-img').addEventListener('error', () => { $('export-img').hidden = true; $('export-empty').hidden = false; });
-  $('export-img').addEventListener('load', () => { $('export-img').hidden = false; $('export-empty').hidden = true; });
+  $('export-img').addEventListener('error', () => {
+    $('export-img').hidden = true;
+    $('export-error').hidden = false;
+    previewAddress = '';
+  });
+  $('export-img').addEventListener('load', () => {
+    $('export-img').hidden = false;
+    $('export-error').hidden = true;
+  });
 }
 
 function contentBounds() {
@@ -672,15 +742,21 @@ function contentBounds() {
 const fmtNum = (v) => new Intl.NumberFormat('es-ES', { maximumFractionDigits: 2 }).format(v);
 
 function refreshExport(force) {
-  if (!force) { exportStale = true; if (!paneVisible('export')) return; }
+  if (!force && !paneVisible('export')) return;
   const m = ctx.current();
   if (!m || m.preview) return;
-  exportStale = false;
   const empty = ctx.editor.count === 0;
   for (const b of document.querySelectorAll('[data-export], #btn-spin')) b.disabled = empty;
   $('export-empty').hidden = !empty;
-  $('export-img').hidden = empty;
-  if (!empty) $('export-img').src = `/api/models/${m.id}/render.png?view=sheet&t=${Date.now()}`;
+  const url = empty ? '' : `/api/models/${m.id}/render.png?view=sheet&t=${m.updated}`;
+  if (url !== previewAddress) {
+    previewAddress = url;
+    const image = $('export-img');
+    image.hidden = true;
+    $('export-error').hidden = true;
+    if (url) image.src = url;
+    else image.removeAttribute('src');
+  }
   const s = ctx.settings() || {};
   const ext = contentBounds();
   const mm = s.voxel_mm || 2, gm = s.glb_voxel_size || 0.1;

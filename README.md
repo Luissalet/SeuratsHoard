@@ -56,7 +56,9 @@ Settings cover reference size and colours, review rounds, reasoning effort and t
 
 ## Connection with Faustus and the Hub
 
-**Family addresses.** `faustus-plugin.json` declares `x-family.open`, so the Hub's palette and search open the exact item: `hoard://seurat/model/<id>` (and `hoard://seurat/export/<id>` for what it exported) opens the model at `/#/model/<id>`; the page keeps that address while it is open. The open model shows **Relacionado en la familia**: what the other Hoards hold about it (saved links, designs, posts). The server builds the question from the stored name only (plus the collection where there is one), always in the personal sphere, whatever the page sends; an unknown item asks nothing.
+**Family addresses.** The Hub palette and search can open models (`hoard://seurat/model/<id>`), exports (`export/<id>[/<format>]`), references (`reference/<id>`, with the `frames` locator), versions (`version/<id>/<version>`), generations (`generation/<id>`) and 3D rounds (`round/<id>/<round>`). Opening an address focuses and highlights the destination. If the item has gone, the studio offers a way back to the list.
+
+Below the saved model's editor, **Related across the family** queries central memory in the personal sphere using the model's stored name. Generic names, unsaved previews and references are excluded from that query. The family handles `hoard://` links in read-only reports and results. The manifest's `x-knowledge` block declares that the studio publishes no records or events to central memory.
 
 The plugin manifest is `faustus-plugin.json`. The Faustus icon opens the shared copilot panel when available (`HOARD_COPILOT=0` disables it). The stdio MCP bridge (`mcp_server.py`) connects to the local app. `SEURAT_URL` sets its address and `SEURAT_TOKEN_FILE` points it to the app’s credential file (`mcp-token` in the data folder by default). `SEURAT_TOKEN` can supply the credential directly. Set `SEURAT_BRIDGE_AUTOSTART=0` to disable automatic startup by a direct bridge.
 

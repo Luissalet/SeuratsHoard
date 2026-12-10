@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 from . import builders, lit, sheets, spritecam
 from .errors import SeuratError
 from .exporters import FORMATS, export, from_vox, import_model
+from .family_related import address, model_uri
 from .hoard_link.agentkit import Empty, Tool, ann
 from .hoard_link.agentkit import call_tool as _call_tool
 from .hoard_link.agentkit import tool_catalog as _catalog
@@ -273,6 +274,7 @@ def _summary(svc: Services, model_id: str, voxels: bool = False) -> dict[str, An
     m = svc.store.get(model_id)
     out = m.to_dict(voxels=voxels)
     out["colors_used"] = m.colors_used()
+    out["uri"] = model_uri(m.id)
     return out
 
 
@@ -352,7 +354,7 @@ def round_model(svc: Services, job_id: str, rnd: int, save: bool = False, name: 
     base = (job.model_name if job and job.model_name else (job.params.get("name") if job else "")) or "Generación"
     model = load_snapshot(svc.config.renders_dir, job_id, rnd, name or f"{base} (ronda {rnd})")
     out: dict[str, Any] = {"job_id": job_id, "round": rnd, "name": model.name, "size": model.size, "count": model.count,
-                           "colors": len(model.palette), "rounds_with_voxels": list_snapshots(svc.config.renders_dir, job_id)}
+                           "colors": len(model.palette), "uri": address("round", job_id, rnd), "rounds_with_voxels": list_snapshots(svc.config.renders_dir, job_id)}
     if save:
         model.id = svc.store.new_id()
         model.source = {"kind": "round", "job": job_id, "round": rnd}
@@ -410,7 +412,8 @@ def _export(svc: Services, a: ExportArgs) -> dict[str, Any]:
     data, filename = export_model(svc, a.model_id, a.format, a.view, a.size)
     path = _exports_dir(svc, a.folder) / filename
     path.write_bytes(data)
-    return {"path": str(path), "bytes": len(data), "format": a.format, "mime": FORMATS[a.format]}
+    return {"path": str(path), "bytes": len(data), "format": a.format, "mime": FORMATS[a.format],
+            "uri": address("export", a.model_id, a.format)}
 
 
 def _import(svc: Services, a: ImportArgs) -> dict[str, Any]:
@@ -442,7 +445,7 @@ def _ref_add(svc: Services, a: RefAddArgs) -> dict[str, Any]:
 
 def _ref_look(svc: Services, a: RefId) -> dict[str, Any]:
     meta = svc.store.reference(a.reference_id)
-    return {**meta, "_image": _img(to_png(svc.store.reference_bytes(a.reference_id), 1024))}
+    return {**meta, "uri": address("reference", a.reference_id), "_image": _img(to_png(svc.store.reference_bytes(a.reference_id), 1024))}
 
 
 def _ref_grid(svc: Services, a: RefGridArgs) -> dict[str, Any]:
@@ -465,7 +468,7 @@ def _generate(svc: Services, a: GenerateArgs) -> dict[str, Any]:
     params = a.model_dump()
     params["references"] = [r.model_dump() for r in a.references]
     job = svc.generate(params)
-    return {"job_id": job.id, "status": job.status, "hint": "Poll generate_status; it takes from a few seconds to several minutes."}
+    return {"job_id": job.id, "uri": address("generation", job.id), "status": job.status, "hint": "Poll generate_status; it takes from a few seconds to several minutes."}
 
 
 def _settings_set(svc: Services, a: SettingsArgs) -> dict[str, Any]:
@@ -507,7 +510,7 @@ TOOLS: list[Tool] = [
     Tool("status", _d("What Seurat has: models, references, whether a generation runs and which language model would answer.",
                       synonyms="estado, modelo de lenguaje"), Empty, ann(read_only=True), lambda s, a: s.status()),
     Tool("model_list", _d("List voxel models, newest first (id, name, size, voxel count).", synonyms="modelos, listar"),
-         Empty, ann(read_only=True), lambda s, a: {"models": s.store.list_models()}),
+         Empty, ann(read_only=True), lambda s, a: {"models": [{**m, "uri": model_uri(m["id"])} for m in s.store.list_models()]}),
     Tool("model_create", _d("Create an empty voxel model.", synonyms="nuevo modelo"), CreateArgs, ann(draft_safe=True),
          lambda s, a: s.create_model(a.name, a.size).to_dict(voxels=False)),
     Tool("model_get", _d("A model's size, palette (index -> colour), colours used, bounds; voxels=true adds the voxel list."),
@@ -551,7 +554,7 @@ TOOLS: list[Tool] = [
     Tool("reference_add", _d("Add a reference picture (path on this PC or base64) to turn into voxels; returns its id.",
                              synonyms="subir imagen, sprite, referencia"),
          RefAddArgs, ann(draft_safe=True), _ref_add),
-    Tool("reference_list", _d("List the reference pictures."), Empty, ann(read_only=True), lambda s, a: {"references": s.store.references()}),
+    Tool("reference_list", _d("List the reference pictures."), Empty, ann(read_only=True), lambda s, a: {"references": [{**r, "uri": address("reference", r["id"])} for r in s.store.references()]}),
     Tool("reference_look", _d("See a reference picture."), RefId, ann(read_only=True), _ref_look, capped=False),
     Tool("reference_grid", _d("A reference read as a small indexed grid (rows of characters, palette): what the builders and the model use."),
          RefGridArgs, ann(read_only=True), _ref_grid),

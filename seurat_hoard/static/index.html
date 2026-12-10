@@ -36,8 +36,13 @@
   <main class="layout">
     <nav class="toolbar" id="toolbar" aria-label="Herramientas"></nav>
 
-    <section class="center">
-      <div class="viewport" id="viewport">
+    <section class="center" aria-label="Editor">
+      <div id="address-notice" class="address-notice" tabindex="-1" hidden>
+        <span id="address-message"></span>
+        <button class="btn small" id="address-back">Ir a la lista</button>
+      </div>
+      <span class="sr-only" id="address-announcement" role="status"></span>
+      <div class="viewport" id="viewport" tabindex="-1">
         <div class="vp-tl" id="tool-options"></div>
         <div class="vp-tr">
           <div class="seg" role="group" aria-label="Vistas">
@@ -58,7 +63,7 @@
           <b>Modelo vacío.</b> Haz clic en el suelo para poner el primer voxel, o sube una imagen en <a href="#" data-goto="refs">Referencias</a>.
         </div>
         <div class="vp-help">Botón derecho: girar · Rueda: acercar · Mayús + derecho: desplazar</div>
-        <div class="preview-bar" id="preview-bar" hidden>
+        <div class="preview-bar" id="preview-bar" tabindex="-1" hidden>
           <span id="preview-text">Vista previa</span>
           <button class="btn small primary" id="preview-save" title="Guarda esta ronda como un modelo nuevo para editarlo">Guardar como modelo</button>
           <button class="btn small" id="preview-close" title="Vuelve al modelo que tenías abierto">Volver</button>
@@ -74,18 +79,19 @@
         <button class="btn small add-color" id="btn-add-color" title="Añadir un color a la paleta">+ Color</button>
         <input type="color" id="color-input" class="color-input" tabindex="-1" aria-hidden="true">
       </div>
+      <hoard-related id="related" limit="6" hidden></hoard-related>
     </section>
 
     <aside class="side">
-      <div class="tabs" role="tablist">
-        <button class="tab active" data-tab="refs" role="tab">Referencias</button>
-        <button class="tab" data-tab="gen" role="tab">Generar</button>
-        <button class="tab" data-tab="export" role="tab">Exportar</button>
-        <button class="tab" data-tab="settings" role="tab">Ajustes</button>
+      <div class="tabs" role="tablist" aria-label="Paneles">
+        <button class="tab active" id="tab-refs" data-tab="refs" role="tab" aria-controls="pane-refs">Referencias</button>
+        <button class="tab" id="tab-gen" data-tab="gen" role="tab" aria-controls="pane-gen">Generar</button>
+        <button class="tab" id="tab-export" data-tab="export" role="tab" aria-controls="pane-export">Exportar</button>
+        <button class="tab" id="tab-settings" data-tab="settings" role="tab" aria-controls="pane-settings">Ajustes</button>
       </div>
 
       <!-- Referencias -->
-      <section class="pane active" data-pane="refs">
+      <section class="pane active" id="pane-refs" data-pane="refs" role="tabpanel" aria-labelledby="tab-refs" tabindex="-1">
         <div class="drop" id="drop">
           <input type="file" id="file-refs" accept="image/png,image/jpeg,image/gif,image/webp,image/bmp" multiple hidden>
           <b>Suelta aquí tus imágenes</b>
@@ -94,11 +100,10 @@
         <p class="pane-tip">El papel de cada imagen decide cómo se usa al generar. Haz clic en una para ver cómo la lee el modelo.</p>
         <div class="empty" id="refs-empty" hidden>Aún no hay referencias.</div>
         <div class="ref-grid" id="ref-grid"></div>
-        <hoard-related id="related" lang="es" limit="6"></hoard-related>
       </section>
 
       <!-- Generar -->
-      <section class="pane" data-pane="gen">
+      <section class="pane" id="pane-gen" data-pane="gen" role="tabpanel" aria-labelledby="tab-gen" tabindex="-1">
         <div class="llm-line" id="llm-line" data-state="unknown"><span class="dot"></span><span id="llm-text">Comprobando el modelo…</span></div>
 
         <div class="block">
@@ -191,13 +196,14 @@
           <button class="btn small" data-build="hull" title="Cruza la silueta de frente con la de lado">Silueta</button>
         </div>
 
-        <div class="job" id="job" hidden></div>
+        <div class="job" id="job" tabindex="-1" hidden></div>
       </section>
 
       <!-- Exportar -->
-      <section class="pane" data-pane="export">
+      <section class="pane" id="pane-export" data-pane="export" role="tabpanel" aria-labelledby="tab-export" tabindex="-1">
         <div class="export-preview" id="export-preview">
-          <img id="export-img" alt="Vistas del modelo">
+          <img id="export-img" alt="Vistas del modelo" hidden>
+          <div class="empty" id="export-error" role="status" hidden>No se ha podido cargar la vista previa.</div>
           <div class="empty" id="export-empty" hidden>El modelo está vacío: no hay nada que exportar.</div>
         </div>
         <div class="export-list">
@@ -262,7 +268,7 @@
       </section>
 
       <!-- Ajustes -->
-      <section class="pane" data-pane="settings">
+      <section class="pane" id="pane-settings" data-pane="settings" role="tabpanel" aria-labelledby="tab-settings" tabindex="-1">
         <form id="settings-form" class="settings" autocomplete="off">
           <h3>Lectura de imágenes</h3>
           <label class="srow"><span>Tamaño máximo (voxels)</span><input type="number" name="max_side" min="4" max="128" step="1"></label>

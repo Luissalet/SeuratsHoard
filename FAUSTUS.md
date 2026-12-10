@@ -218,7 +218,7 @@ images). Connector preset: its own `faustus-plugin.json`.
   `sheets.py`; lit renders and spins `lit.py`; scenes by parts `scene.py`; round snapshots `rounds.py` (files in
   `data/renders/`); model client `llm.py`; UI in `static/` (three.js r170 vendored).
 
-Family addresses (wave C, 09-12-2026): `x-family.open` maps `hoard://seurat/model/<id>` (and `export`) to `/#/model/<id>`, which the page reads at start and on hash change; the open model carries `<hoard-related>` served by `seurat_hoard/family_related.py` (question = stored name, personal scope imposed). Tests: `tests/test_family_addresses.py`.
+**Direcciones y memoria central.** `x-family.open` resuelve modelos, paneles de exportación, referencias (también sus fotogramas), versiones, generaciones y rondas. Los resultados de inventario y detalle de modelos y referencias, la salida de exportación y las herramientas de generación y ronda proporcionan direcciones `hoard://`. En el editor, «Relacionado en la familia» usa el nombre guardado del modelo y el ámbito personal. Los textos de solo lectura y el copiloto pueden abrir enlaces de familia a través de la aplicación.
 
 ## Skills for the agents that connect
 

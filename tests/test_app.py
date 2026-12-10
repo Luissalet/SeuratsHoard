@@ -241,7 +241,9 @@ def test_failed_reference_index_write_leaves_no_upload(app_client, monkeypatch):
         with pytest.raises(OSError, match="simulated reference index write failure"):
             c.post("/api/references", content=png)
 
-    assert c.get("/api/references").json()["references"] == [existing]
+    assert c.get("/api/references").json()["references"] == [
+        {**existing, "uri": f"hoard://seurat/reference/{existing['id']}"}
+    ]
     assert sorted(path.name for path in svc.store.refs_dir.iterdir()) == before
     assert c.get(f"/references/{existing['id']}").content == png
 

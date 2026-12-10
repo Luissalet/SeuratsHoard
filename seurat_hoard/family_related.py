@@ -16,29 +16,35 @@ from __future__ import annotations
 import asyncio
 import re
 from typing import Any, Callable, Optional
-from urllib.parse import quote, unquote
+from urllib.parse import quote, unquote, urlsplit
 
-from .hoard_link import fam_related
+from .errors import SeuratError
+from .hoard_link import fam_open, fam_related
 
 APP = "seurat"
 SCOPE = {"sphere": "personal"}
 URI_PREFIX = "hoard://seurat/model/"
 OPEN_PATH = "/#/model/{id}"
 TITLE_CHARS = 120
+RELATED_TIMEOUT_S = 4.0
 ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 UNTITLED = frozenset({"sin titulo", "sin t\u00edtulo", "untitled", "modelo", "model"})
 
 
+def address(kind: str, *parts: Any) -> str:
+    return f"hoard://{APP}/{kind}/" + "/".join(quote(str(part), safe="") for part in parts)
+
+
 def model_uri(model_id: Any) -> str:
-    return URI_PREFIX + quote(str(model_id), safe="")
+    return address("model", model_id)
 
 
 def model_id_of(uri: Any) -> Optional[str]:
     text = str(uri or "").strip().split("#", 1)[0]
     if not text.startswith(URI_PREFIX):
         return None
-    ident = unquote(text[len(URI_PREFIX):]).strip()
-    return ident if ID_RE.match(ident) else None
+    ident = unquote(text[len(URI_PREFIX):])
+    return ident if ID_RE.fullmatch(ident) else None
 
 
 def _clip(value: Any, limit: int) -> str:
@@ -52,18 +58,29 @@ def question_for(lookup: Callable[[str], Any], uri: Any) -> dict[str, Any]:
     if ident:
         try:
             model = lookup(ident)
-        except Exception:  # noqa: BLE001 - an unknown id asks nothing
-            model = None
+        except SeuratError as exc:
+            if exc.status != 404:
+                raise
     name = _clip(getattr(model, "name", None), TITLE_CHARS)
     if model is None or not name or name.casefold() in UNTITLED:
         return {"uri": None, "title": None, "text": None}
     return {"uri": model_uri(getattr(model, "id", ident)), "title": name, "text": None}
 
 
+def local_url(value: Any) -> bool:
+    try:
+        url = urlsplit(value or "")
+        return (url.scheme in {"http", "https"} and url.hostname in {"localhost", "127.0.0.1", "::1"}
+                and url.username is None and url.password is None and (url.port is None or url.port > 0))
+    except (TypeError, ValueError):
+        return False
+
+
 def install(app: Any) -> dict[str, Any]:
-    """The shared routes (open, element) plus this app's own ``GET /api/family/related`` ahead of the shared one."""
+    """Install the shared components and derive this app's related queries from its store."""
     from starlette.responses import JSONResponse
 
+    fam_open.install_fastapi(app)
     installed = fam_related.install_fastapi(app, scope=SCOPE, exclude_app=APP)
 
     async def related_route(request: Any) -> Any:
@@ -75,8 +92,10 @@ def install(app: Any) -> dict[str, Any]:
         store = request.app.state.services.store
         asked = await asyncio.to_thread(question_for, store.get, q.get("uri"))
         body = await asyncio.to_thread(fam_related.related, uri=asked["uri"], title=asked["title"], text=asked["text"],
-                                       scope=SCOPE, exclude_app=APP, limit=limit)
-        return JSONResponse(body, headers={"Cache-Control": "no-store"})
+                                       scope=SCOPE, exclude_app=APP, limit=limit, timeout_s=RELATED_TIMEOUT_S)
+        apps = [{**item, "url": item["url"] if local_url(item.get("url")) else ""}
+                for item in body.get("apps", [])]
+        return JSONResponse({**body, "apps": apps}, headers={"Cache-Control": "no-store"})
 
     routes = app.router.routes
     before = len(routes)

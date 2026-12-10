@@ -4,6 +4,16 @@
 import { Editor, TOOLS } from './editor.js';
 import { $, el, api, toast, fail, modal, confirmBox, askText, nf, fmtDate, store, isTyping } from './ui.js';
 import { initPanels } from './panels.js';
+import { enhance } from '/api/family/uri-links.js';
+
+const panels = {};
+const copy = () => document.documentElement.lang.startsWith('en') ? {
+  arrived: 'Opened from the family: ', missing: 'This item is no longer available.', list: 'Go to the list',
+  error: 'Could not open this item.', retry: 'Retry',
+} : {
+  arrived: 'Abierto desde la familia: ', missing: 'Este elemento ya no está.', list: 'Ir a la lista',
+  error: 'No se ha podido abrir este elemento.', retry: 'Reintentar',
+};
 
 const ICONS = {
   add: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M12 3 4 7.5v9L12 21l8-4.5v-9z"/><path d="M12 9v6M9 12h6"/></svg>',
@@ -181,6 +191,7 @@ function setSaveState(s, text) {
 function markDirty() {
   if (!state.model || state.model.preview) return;      // a round's preview is not saved until it becomes a model
   state.editSeq++;
+  drawRelated();
   setSaveState('pending', 'Sin guardar');
   clearTimeout(state.saveTimer);
   state.saveTimer = setTimeout(() => saveNow(), 1500);
@@ -216,7 +227,7 @@ async function saveNow() {
   }
   state.saving = null;
   if (state.editSeq !== state.savedSeq) { setSaveState('pending', 'Sin guardar'); state.saveTimer = setTimeout(() => saveNow(), 1500); }
-  else setSaveState('saved', 'Guardado');
+  else { setSaveState('saved', 'Guardado'); drawRelated(state.model); }
 }
 
 async function flushSave() {
@@ -239,11 +250,14 @@ function renderModelSelect() {
 }
 
 // ---------------------------------------------------------------- a generation's round in the editor (not a model yet)
-async function openPreview(jobId, round, label) {
+async function openPreview(jobId, round, label, current = () => true) {
+  const request = ++modelRequest;
   await flushSave();
   const m = await api(`/api/jobs/${jobId}/rounds/${round}/model`);
+  if (request !== modelRequest || !current()) return null;
   const back = state.model && !state.model.preview ? state.model.id : (state.model && state.model.back);
   state.model = { id: '', preview: { job: jobId, round }, back, name: m.name, size: m.size, count: m.count };
+  drawRelated();
   state.editSeq = state.savedSeq = 0;
   clearTimeout(state.saveTimer);
   editor.load({ ...m, id: `preview:${jobId}:${round}` });
@@ -253,6 +267,7 @@ async function openPreview(jobId, round, label) {
   $('model-select').value = '';
   $('preview-text').textContent = `${label || `Ronda ${round}`} · vista previa (sin guardar)`;
   $('preview-bar').hidden = false;
+  history.replaceState(null, '', `#/round/${jobId}/${round}`);
   setSaveState('saved', 'Vista previa');
   document.title = `${m.name} · Seurat's Hoard`;
   return m;
@@ -282,34 +297,134 @@ $('preview-close').addEventListener('click', async () => {
   } catch (err) { fail(err); }
 });
 
-// ---------------------------------------------------------------- the model's address: #/model/<id>
-const routeModel = () => { const m = /^#\/model\/([A-Za-z0-9_-]{1,64})$/.exec(location.hash); return m ? m[1] : null; };
+// ---------------------------------------------------------------- family addresses
+const identifier = /^[A-Za-z0-9_-]{1,64}$/;
+const exportFormats = new Set(['vox', 'glb', 'stl', 'png', 'sprites', 'gif', 'webm']);
+let addressRequest = 0;
+let modelRequest = 0;
+let arrivalTimer;
+let arrivalTarget;
+let started = false;
+
+function readAddress() {
+  const match = /^#\/(model|export|reference|version|generation|round)\/([^/]+)(?:\/([^/]+))?$/.exec(location.hash);
+  if (!match) return null;
+  const [, kind, id, part] = match;
+  if (!identifier.test(id)) return null;
+  const valid = {
+    model: !part, export: !part || exportFormats.has(part), reference: !part || part === 'frames',
+    version: !!part && identifier.test(part), generation: !part, round: !!part && /^\d{1,6}$/.test(part),
+  };
+  return valid[kind] ? { kind, id, part } : null;
+}
+
 function setRoute(id) {
   const hash = id ? `#/model/${id}` : '';
   if (location.hash !== hash) history.replaceState(null, '', hash || location.pathname + location.search);
 }
+
 function drawRelated(m) {
   const box = $('related');
-  if (!box) return;
+  box.hidden = !m;
+  if (!m) {
+    box.removeAttribute('uri');
+    return;
+  }
+  box.lang = document.documentElement.lang;
   box.setAttribute('item-title', m.name);
-  box.setAttribute('uri', `hoard://seurat/model/${m.id}`);
+  box.setAttribute('uri', m.uri);
 }
-window.addEventListener('hashchange', () => {
-  const id = routeModel();
-  if (id && (!state.model || state.model.id !== id)) openModel(id).catch((err) => { setRoute(state.model && state.model.id); fail(err); });
-});
 
-async function openModel(id, { keepCamera = false, quiet = false } = {}) {
+function arrive(node, title) {
+  if (arrivalTarget) delete arrivalTarget.dataset.hoardArrived;
+  clearTimeout(arrivalTimer);
+  arrivalTarget = node;
+  node.dataset.hoardArrived = '';
+  node.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
+  node.focus({ preventScroll: true });
+  const announcement = $('address-announcement');
+  announcement.textContent = copy().arrived + title;
+  arrivalTimer = setTimeout(() => { delete node.dataset.hoardArrived; }, 4000);
+}
+
+function addressProblem(missing, action) {
+  const notice = $('address-notice');
+  notice.hidden = false;
+  $('address-message').textContent = missing ? copy().missing : copy().error;
+  $('address-back').textContent = missing ? copy().list : copy().retry;
+  $('address-back').onclick = () => Promise.resolve(action()).catch(fail);
+  notice.focus();
+}
+
+async function openDefaultModel({ focus = false } = {}) {
+  $('address-notice').hidden = true;
+  const list = state.models;
+  if (list.length) {
+    await openModel(list.find((m) => m.id === store('model'))?.id || list[0].id);
+    if (focus) $('model-select').focus();
+  } else {
+    await createModel('Sin título', state.settings?.new_size || [32, 32, 32]);
+  }
+}
+
+const backToList = () => openDefaultModel({ focus: true });
+
+async function followAddress() {
+  const request = ++addressRequest;
+  const current = () => request === addressRequest;
+  $('address-notice').hidden = true;
+  const route = readAddress();
+  if (!route) {
+    if (location.hash.startsWith('#/')) addressProblem(true, backToList);
+    else await openDefaultModel();
+    return;
+  }
+  const { kind, id, part } = route;
+  try {
+    let found;
+    if (kind === 'reference') {
+      found = await panels.openReference(id, part === 'frames', current, arrive, () => {
+        if (current() && readAddress()?.kind === 'reference') setRoute(state.model?.id);
+      });
+    } else if (kind === 'generation') {
+      found = await panels.openGeneration(id, current, arrive);
+    } else if (kind === 'round') {
+      const m = await openPreview(id, Number(part), undefined, current);
+      if (current() && m) arrive($('preview-bar'), m.name);
+      found = !!m;
+    } else {
+      const m = await openModel(id, { keepAddress: true, current });
+      if (!current() || !m) return;
+      if (kind === 'version') found = await showVersions(part, current);
+      else {
+        const target = kind === 'export' ? panels.openExport(part) : $('viewport');
+        arrive(target, m.name);
+        found = true;
+      }
+    }
+    if (current() && !found) addressProblem(true, backToList);
+  } catch (err) {
+    if (current()) addressProblem(err.status === 404, err.status === 404 ? backToList : followAddress);
+  }
+}
+
+window.addEventListener('hashchange', () => { if (started) followAddress().catch(fail); });
+
+async function openModel(id, { keepCamera = false, quiet = false, keepAddress = false, current = () => true } = {}) {
+  const request = ++modelRequest;
+  if (!keepAddress) ++addressRequest;
   if (state.model && state.model.id !== id) await flushSave();
-  closePreviewBar();
   const m = await api(`/api/models/${id}`);
-  state.model = { id: m.id, name: m.name, size: m.size, source: m.source, count: m.count, updated: m.updated };
+  if (request !== modelRequest || !current()) return null;
+  closePreviewBar();
+  state.model = { id: m.id, uri: m.uri, name: m.name, size: m.size, source: m.source, count: m.count, updated: m.updated };
   state.editSeq = state.savedSeq = 0;
   clearTimeout(state.saveTimer);
   editor.load(m, { keepCamera });
   store('model', m.id);
-  setRoute(m.id); drawRelated(m);
-  if (!state.models.find((x) => x.id === m.id)) await refreshModels();
+  if (!keepAddress) setRoute(m.id);
+  $('address-notice').hidden = true;
+  drawRelated(state.model);
   renderModelSelect();
   renderPalette();
   setupSlicer();
@@ -319,6 +434,28 @@ async function openModel(id, { keepCamera = false, quiet = false } = {}) {
   if (!quiet) document.title = `${m.name} · Seurat's Hoard`;
   return m;
 }
+
+const related = $('related');
+const familyLinks = enhance(document.body, { describe: false });
+related.addEventListener('hoard-related-open', (event) => {
+  event.preventDefault();
+  const link = Array.from(related.shadowRoot.querySelectorAll('a[data-uri]'))
+    .find((a) => a.dataset.uri === event.detail.item.uri);
+  if (link) {
+    link.dataset.hoardUri = event.detail.item.uri;
+    if (event.detail.item.locator) link.dataset.hoardLocator = event.detail.item.locator;
+    else delete link.dataset.hoardLocator;
+    familyLinks.open(link).catch(fail);
+  }
+});
+for (const type of ['click', 'auxclick']) related.addEventListener(type, (event) => {
+  if (!event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey && event.button !== 1) return;
+  const link = event.composedPath().find((node) => node.dataset?.uri);
+  if (!link) return;
+  event.preventDefault();
+  link.dataset.hoardUri = link.dataset.uri;
+  familyLinks.open(link, { tab: event.ctrlKey || event.metaKey || event.button === 1 }).catch(fail);
+}, { capture: true });
 
 async function createModel(name, size) {
   const m = await api('/api/models', { method: 'POST', body: { name, size } });
@@ -392,6 +529,7 @@ $('btn-rename').addEventListener('click', async () => {
     await flushSave();
     await api(`/api/models/${state.model.id}/rename`, { method: 'POST', body: { name } });
     state.model.name = name;
+    drawRelated(state.model);
     document.title = `${name} · Seurat's Hoard`;
     await refreshModels();
     emit('model', state.model);
@@ -415,29 +553,36 @@ $('btn-delete').addEventListener('click', async () => {
   } catch (err) { fail(err); }
 });
 
-$('btn-versions').addEventListener('click', async () => {
-  if (!state.model || state.model.preview) { if (state.model) toast('Es una vista previa: guárdala como modelo primero.', 'err'); return; }
-  try {
-    await flushSave();
-    const { versions } = await api(`/api/models/${state.model.id}/versions`);
-    const list = el('ul', { class: 'versions' });
-    if (!versions.length) list.append(el('li', {}, el('span', { class: 'vinfo', text: 'Todavía no hay versiones anteriores.' })));
-    let chosen = null;
-    let dlgRef = null;
-    for (const v of versions) {
-      list.append(el('li', {},
-        el('div', { class: 'vinfo' }, el('span', { text: `${fmtDate(v.updated)} · ${nf.format(v.count)} voxels` }), el('small', { text: noteText(v.note) })),
-        el('button', { type: 'button', class: 'btn small', text: 'Restaurar', onclick: () => { chosen = v; dlgRef.close(); } })));
-    }
-    await modal({ title: `Versiones de «${state.model.name}»`, body: [el('p', { text: 'Restaurar guarda antes el estado actual como otra versión.' }), list],
-      onOpen: (d) => { dlgRef = d; } });
-    if (!chosen) return;
-    await api(`/api/models/${state.model.id}/restore`, { method: 'POST', body: { version: chosen.version } });
-    await openModel(state.model.id, { keepCamera: true });
+$('btn-versions').addEventListener('click', () => showVersions().catch(fail));
+
+async function showVersions(wanted, current = () => true) {
+  if (!state.model || state.model.preview) return false;
+  const model = state.model;
+  await flushSave();
+  const { versions } = await api(`/api/models/${model.id}/versions`);
+  if (!current() || (wanted && !versions.some((v) => v.version === wanted))) return false;
+  let arrival;
+  const list = el('ul', { class: 'versions' });
+  if (!versions.length) list.append(el('li', {}, el('span', { class: 'vinfo', text: 'Todavía no hay versiones anteriores.' })));
+  let chosen = null;
+  let dlgRef = null;
+  for (const v of versions) {
+    const row = el('li', { tabindex: '-1' },
+      el('div', { class: 'vinfo' }, el('span', { text: `${fmtDate(v.updated)} · ${nf.format(v.count)} voxels` }), el('small', { text: noteText(v.note) })),
+      el('button', { type: 'button', class: 'btn small', text: 'Restaurar', onclick: () => { chosen = v; dlgRef.close(); } }));
+    if (v.version === wanted) arrival = row;
+    list.append(row);
+  }
+  await modal({ title: `Versiones de «${state.model.name}»`, body: [el('p', { text: 'Restaurar guarda antes el estado actual como otra versión.' }), list],
+    onOpen: (d) => { dlgRef = d; if (arrival) arrive(arrival, model.name); } });
+  if (chosen) {
+    await api(`/api/models/${model.id}/restore`, { method: 'POST', body: { version: chosen.version } });
+    await openModel(model.id, { keepCamera: true });
     await refreshModels();
     toast(`Restaurada la versión de ${fmtDate(chosen.updated)}.`, 'ok');
-  } catch (err) { fail(err); }
-});
+  }
+  return true;
+}
 
 function noteText(note) {
   if (!note) return 'sin nota';
@@ -516,22 +661,19 @@ async function loadStatus() {
 async function start() {
   buildToolbar();
   await loadStatus();
-  initPanels({
+  Object.assign(panels, {
     bus, editor, state, openModel, openPreview, refreshModels, flushSave, loadStatus,
     current: () => state.model,
     settings: () => state.settings,
     setSettings: (s) => { state.settings = s; },
     importVox,
   });
+  initPanels(panels, { resume: !readAddress() });
   try {
-    const list = await refreshModels();
-    if (!list.length) {
-      await createModel('Sin título', (state.settings && state.settings.new_size) || [32, 32, 32]);
-    } else {
-      const wanted = routeModel();      // an address (#/model/<id>) wins over the last model opened here
-      const last = list.find((m) => m.id === wanted) ? wanted : store('model');
-      await openModel(list.find((m) => m.id === last) ? last : list[0].id);
-    }
+    await refreshModels();
+    started = true;
+    if (location.hash.startsWith('#/')) await followAddress();
+    else await openDefaultModel();
   } catch (err) { fail(err); }
   setInterval(loadStatus, 60000);
 }

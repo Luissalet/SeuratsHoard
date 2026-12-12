@@ -184,13 +184,23 @@ images). Connector preset: its own `faustus-plugin.json`.
   (`generate_start` with `prompt` and `size`, no references).
 - Run generations one after another (default, each thinks faster) or several at the same time (`parallel_jobs`).
 - Export `.vox`, `.glb`, `.stl` (mm), PNG of a view, isometric sprite strip; import `.vox`.
+- Use `model_pose_strip` for a quick sheet of saved models. For fixed cells use `model_pose_sequence`
+  or `POST /api/studio/pose-sequence` with `frames` (1–32 entries with `model_id`, `duration_ms` from 20 to
+  60000, `anchor_x` and `anchor_y`), `view` (front, left, back or right), `width` and `height` in voxels
+  (1–256) and `scale` (1–8 pixels per voxel). Projected anchors count grid lines right and up from bottom
+  left and land at the cell's bottom centre. By default X is half the projected width rounded down and Y is zero.
+  Returns a transparent PNG strip plus a manifest. Save the manifest for **Open JSON** or send its `sequence`
+  back to render the current models. Each cell has a pixel offset and start time. `jump` measures movement
+  from the previous support in voxels, including loop closure. `contact_anchor` estimates support from the
+  lowest occupied row. Copy it to that pose's anchors to align it. `opaque` flags a fully covered cell.
+  Empty poses, clipping and sheets over 16384 pixels wide or 4194304 pixels in total are rejected.
 - Software renders (no GPU): flat views, isometric views, labelled contact sheets.
 
 ## Cannot
 
 - Generate textures or smooth meshes: everything is voxels with flat palette colours.
-- Animate a model: the frames of a walk are poses that judge one static model (a neutral pose between them); there is no
-  rig, no posed copies and no animated voxel export.
+- Rig a model or export animated voxel geometry. A pose sequence plays saved models as 2D images. Walk
+  reference frames still judge a single static model.
 - Always guess the sides of a sheet right: front and back are told apart by detail at the top (a face), so a back with a
   busy pattern can pass for the front; 8-direction sheets get front, back and two sides, the diagonals stay unused
   unless set as `view` (the *Fotogramas* dialog changes any of it). Animations are cut only into equal runs.

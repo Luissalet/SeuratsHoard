@@ -4,6 +4,7 @@ from fastapi import APIRouter, Request
 
 from fastapi.responses import Response
 
+from ..sequence import SequenceArgs, pose_sequence
 from ..studio import ComposeArgs, PoseStripArgs, TransformArgs, compose, pose_strip, transform
 from .deps import services
 
@@ -18,6 +19,11 @@ def compose_models(request: Request, body: ComposeArgs):
 @router.post("/pose-strip")
 def export_pose_strip(request: Request, body: PoseStripArgs):
     return Response(pose_strip(services(request), body), media_type="image/png")
+
+
+@router.post("/pose-sequence")
+def export_pose_sequence(request: Request, body: SequenceArgs):
+    return pose_sequence(services(request), body)
 
 
 @router.post("/transform")

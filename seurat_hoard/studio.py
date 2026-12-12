@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 from .errors import SeuratError
 from .hoard_link.agentkit import Tool, ann
 from .render import ortho, png_bytes
+from .sequence import SequenceArgs, pose_sequence
 from .services import Services
 from .voxels import VoxelModel
 
@@ -98,6 +99,10 @@ TOOLS = [
     Tool("model_pose_strip", "Render saved models in the supplied order as a transparent PNG strip. "
          "Each frame uses the same voxel scale and cell size.",
          PoseStripArgs, ann(read_only=True), pose_strip_image, capped=False),
+    Tool("model_pose_sequence", "Render ordered saved voxel poses into a fixed-cell transparent PNG and timing manifest. "
+         "Each projected anchor lands at the bottom centre. Inspect cells.jump for changes of support in voxels. "
+         "Pass manifest.sequence back to reproduce the sheet with current models.",
+         SequenceArgs, ann(read_only=True), pose_sequence, capped=False),
     Tool("model_transform", "Rotate a whole model around Y or trim its empty margins. The previous grid remains a version.",
          TransformArgs, ann(), transform),
 ]

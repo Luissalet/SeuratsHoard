@@ -1,4 +1,5 @@
 import { $, api, el, fail } from './ui.js';
+import { openSequence } from './sequence.js';
 
 const tr = (es, en) => document.documentElement.lang.startsWith('en') ? en : es;
 const field = (label, input) => el('label', { class: 'field' }, el('span', { text: label }), input);
@@ -136,4 +137,6 @@ export function mountStudio() {
     onclick: transformModel }, tr('Transformar', 'Transform')));
   $('pane-export').append(el('button', { id: 'btn-pose-strip', class: 'btn',
     onclick: () => exportPoses().catch(fail) }, tr('Tira de poses PNG', 'PNG pose strip')));
+  $('pane-export').append(el('button', { id: 'btn-pose-sequence', class: 'btn',
+    onclick: () => openSequence().catch(fail) }, tr('Secuencia de poses', 'Pose sequence')));
 }

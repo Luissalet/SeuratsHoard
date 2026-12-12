@@ -33,6 +33,7 @@ Seurat's Hoard es una aplicación local de la familia Hoard (puerto 5250 por def
 
 **Importar y exportar**
 - Exporta `.vox` (MagicaVoxel, ida y vuelta), `.glb` (colores por vértice, malla voraz), `.stl` binario en milímetros (malla cerrada, z arriba, ajuste `voxel_mm`), un PNG de una vista admitida o una tira de sprites isométricos desde cuatro lados.
+- En **Exportar**, elige **Tira de poses PNG** para obtener una tira rápida o **Secuencia de poses** para reproducir hasta 32 poses guardadas. Fija el tamaño de celda en vóxeles y los píxeles por vóxel. Cada fotograma tiene una duración y un ancla medida desde abajo a la izquierda. **Actualizar** detecta cambios de apoyo en el bucle. **Apoyar** centra la fila visible más baja de una pose sobre la base. Puedes dejar los saltos intencionados. Descarga la tira PNG y el JSON de tiempos y posiciones. **Abrir JSON** vuelve a dibujar la secuencia con los modelos guardados actuales.
 - Importa ficheros `.vox` y esquemáticos `.schem` de Minecraft (WorldEdit).
 
 **El lenguaje de operaciones.** Ejes: x a la derecha, y arriba, z hacia el espectador; `c` es un índice de paleta y `c: 0` borra. Operaciones: `voxel`, `voxels`, `box`, `line` (con `r`/`r_to`: una cápsula cónica), `prism` (un polígono con grosor: alas, aletas, orejas), `sphere`/`ellipsoid`, `cylinder`, `layer` (filas de píxeles en el plano frontal, lateral o superior), `inflate`, `paint` (recolorea la superficie vista desde un lado), `lathe`, `recolor`, `mirror`, `move`, `clear`. Detalles en `seurat_hoard/voxels.py`.

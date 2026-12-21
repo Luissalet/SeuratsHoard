@@ -458,7 +458,7 @@ class Generator:
                 job.say("error: " + exc.message)
             except Exception as exc:  # noqa: BLE001
                 job.status, job.error = "failed", f"{type(exc).__name__}: {exc}"
-                job.say("error inesperado: " + job.error)
+                job.say("no ha terminado: " + job.error)
                 log.error("generation %s failed:\n%s", job.id, traceback.format_exc())
             job.finished = time.time()
 

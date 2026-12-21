@@ -783,7 +783,7 @@ def _loop(gen: Any, job: Any, model: VoxelModel, sprites: dict[str, np.ndarray],
                           + len(opinion.get("missing") or []) + (1 if str(opinion.get("verdict")).lower() == "redo" else 0))
                 state["check_faults"] = faults
                 job.say(f"{label}: la comprobación " + ("da la lectura por buena" if not faults
-                                                         else f"señala {faults} cosa(s)" + (" y pide rehacer el plan" if str(opinion.get("verdict")).lower() == "redo" else "")))
+                                                         else f"señala: {faults}" + (" y pide rehacer el plan" if str(opinion.get("verdict")).lower() == "redo" else "")))
                 if job.rounds:
                     job.rounds[-1]["check"] = {k: opinion.get(k) for k in ("head", "wrong", "missing", "verdict")}
         if kept_far:

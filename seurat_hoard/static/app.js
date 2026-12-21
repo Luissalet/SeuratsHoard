@@ -61,7 +61,7 @@ const editor = new Editor($('viewport'), {
       return;
     }
     const [x, y, z] = info.cell;
-    $('st-cursor').textContent = info.floor ? `Suelo: x ${x} · z ${z}` : `Cursor: x ${x} · y ${y} · z ${z}${info.color ? ` · color ${info.color}` : ''}`;
+    $('st-cursor').textContent = info.floor ? `Suelo: x ${x} · z ${z}` : `Cursor: x ${x}, y ${y}, z ${z}${info.color ? ` · color ${info.color}` : ''}`;
   },
   onPick: (c) => toast(`Color ${c}: ${editor.palette[c - 1]}`),
   onHistory: (u, r) => { $('tb-undo').disabled = !u; $('tb-redo').disabled = !r; },
@@ -538,7 +538,7 @@ $('btn-rename').addEventListener('click', async () => {
 
 $('btn-delete').addEventListener('click', async () => {
   if (!state.model || state.model.preview) { if (state.model) toast('Es una vista previa: guárdala como modelo primero.', 'err'); return; }
-  const ok = await confirmBox('Borrar modelo', `«${state.model.name}» irá a la papelera de datos (data/trash). ¿Seguro?`, 'Borrar', true);
+  const ok = await confirmBox('Eliminar modelo', `«${state.model.name}» irá a la papelera de datos (data/trash). ¿Seguro?`, 'Eliminar', true);
   if (!ok) return;
   try {
     const id = state.model.id;

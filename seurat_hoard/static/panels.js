@@ -165,7 +165,7 @@ function renderReferences() {
       el('div', { class: 'ref-thumb checker' },
         el('a', { class: 'ref-open', href: `#/reference/${r.id}`, title: 'Ver grande y cómo la lee el modelo' },
           el('img', { src: `/references/${r.id}/thumb.png?side=256`, alt: r.name, loading: 'lazy' })),
-        el('button', { class: 'ref-del', title: 'Borrar la referencia', 'aria-label': 'Borrar', text: '×',
+        el('button', { class: 'ref-del', title: 'Eliminar la referencia', 'aria-label': 'Eliminar', text: '×',
           onclick: (e) => { e.stopPropagation(); deleteReference(r); } })),
       el('div', { class: 'ref-body' },
         el('div', { class: 'ref-name', title: r.name }, r.name, el('small', { text: `${r.width}×${r.height}` })),
@@ -197,7 +197,7 @@ async function uploadReferences(files) {
 }
 
 async function deleteReference(r) {
-  if (!await confirmBox('Borrar referencia', `¿Borrar «${r.name}»? Los modelos hechos con ella no cambian.`, 'Borrar', true)) return;
+  if (!await confirmBox('Eliminar referencia', `¿Eliminar «${r.name}»? Los modelos hechos con ella no cambian.`, 'Eliminar', true)) return;
   try {
     await api(`/api/references/${r.id}`, { method: 'DELETE' });
     delete refs.roles[r.id];
@@ -362,7 +362,7 @@ async function calibrateCamera(btn) {
       body: [
         el('p', { text: `Coincidencia media: ${res.match_before.toFixed(2)} con las cámaras actuales → ${res.match.toFixed(2)} con las calibradas.` }),
         el('table', { class: 'cal-table' }, el('tr', {}, el('th', { text: 'Lado' }), el('th', { text: 'Sprite' }),
-          el('th', { text: 'Antes (giro / altura · coincidencia)' }), el('th', { text: 'Calibrada' })), ...rows),
+          el('th', { text: 'Antes (giro / altura, coincidencia)' }), el('th', { text: 'Calibrada' })), ...rows),
         el('img', { class: 'cal-img', src: res.image, alt: 'Cada sprite junto al modelo desde su cámara calibrada' }),
         el('p', { text: `Alturas propuestas: frente y detrás ${s.sprite_pitch ?? '—'}°, lado ${s.sprite_side_pitch ?? '—'}°.` }),
       ],
@@ -444,7 +444,7 @@ function renderLlm(status) {
   if (!llm) { line.dataset.state = 'unknown'; $('llm-text').textContent = 'Sin datos del modelo.'; return; }
   if (llm.available) {
     line.dataset.state = 'ok';
-    const who = [llm.model, llm.provider].filter(Boolean).join(' · ') || 'el modelo de la familia';
+    const who = [llm.model, llm.provider].filter(Boolean).join(', ') || 'el modelo de la familia';
     $('llm-text').textContent = `Responderá ${who}${llm.url ? ` (${llm.url})` : ''}.`;
   } else {
     line.dataset.state = 'off';
@@ -634,7 +634,7 @@ function renderJob(d) {
       el('div', {}, 'No se ha guardado ningún modelo.'), retry));
   } else if (d.status === 'done' && d.model_id) {
     parts.push(el('div', { class: 'job-done' }, 'Guardado como ', el('b', { text: `«${d.model_name}»` }),
-      d.llm ? ` · respondió ${d.llm}` : ' · sin modelo de lenguaje', ' · ',
+      d.llm ? `, respondió ${d.llm}` : ', sin modelo de lenguaje', ', ',
       el('a', { href: '#', text: 'abrir', onclick: (e) => { e.preventDefault(); ctx.openModel(d.model_id).catch(fail); } })));
     if (d.warning) {
       parts.push(el('div', { class: 'job-error' }, el('b', { text: 'El modelo falló a mitad. ' }), d.warning,
@@ -648,13 +648,13 @@ function renderJob(d) {
   }
   const deg = (v) => (v === null || v === undefined ? '' : `${Math.round(v)}°`);
   if ((d.sprites || []).some((s) => s.poses)) {
-    parts.push(el('div', { class: 'job-extra', text: 'Vistas: ' + d.sprites.map((s) => `${s.role}${s.poses ? ` + ${s.poses} poses` : ''}`).join(' · ') }));
+    parts.push(el('div', { class: 'job-extra', text: 'Vistas: ' + d.sprites.map((s) => `${s.role}${s.poses ? ` + ${s.poses} poses` : ''}`).join(', ') }));
   }
   if ((d.cameras || []).length) {
-    parts.push(el('div', { class: 'job-extra', text: 'Cámaras calibradas: ' + d.cameras.map((c) => `${c.role} ${c.yaw !== null ? `giro ${deg(c.yaw)}, ` : ''}${deg(c.pitch)} de altura`).join(' · ') }));
+    parts.push(el('div', { class: 'job-extra', text: 'Cámaras calibradas: ' + d.cameras.map((c) => `${c.role} ${c.yaw !== null ? `giro ${deg(c.yaw)}, ` : ''}${deg(c.pitch)} de altura`).join(', ') }));
   }
   if ((d.parts || []).length) {
-    parts.push(el('div', { class: 'job-extra', text: 'Objetos: ' + d.parts.map((p) => `${p.name}${p.count ? ` (${nf.format(p.count)} voxels)` : ' (pendiente)'}${p.placements.length > 1 ? ` ×${p.placements.length}` : ''}`).join(' · ') }));
+    parts.push(el('div', { class: 'job-extra', text: 'Objetos: ' + d.parts.map((p) => `${p.name}${p.count ? ` (${nf.format(p.count)} voxels)` : ' (pendiente)'}${p.placements.length > 1 ? ` ×${p.placements.length}` : ''}`).join(', ') }));
   }
   const log = el('div', { class: 'job-log' }, ...(d.log || []).map((l) =>
     el('div', {}, el('time', { text: new Date(l.t * 1000).toLocaleTimeString('es-ES') }), l.text)));
@@ -682,7 +682,7 @@ function renderJob(d) {
     rounds.append(el('div', { class: 'round' }, img,
       el('div', {},
         el('div', { class: 'round-title', text: title }),
-        el('div', { class: 'round-meta', text: `${nf.format(r.count)} voxels${isStart ? '' : ` · ${r.applied} operaciones`}${r.size ? ` · ${r.size.join('×')}` : ''}` }),
+        el('div', { class: 'round-meta', text: `${nf.format(r.count)} voxels${isStart ? '' : `, ${r.applied} operaciones`}${r.size ? ` · ${r.size.join('×')}` : ''}` }),
         r.match !== undefined ? el('div', { class: 'round-meta', text: `Coincidencia con los sprites: ${r.match.toFixed(2)} (${(r.views || []).map((v) => `${v.role} ${v.iou.toFixed(2)}`).join(', ')})` }) : null,
         r.parts_render ? el('img', { class: 'sprite-cmp', src: `/renders/${r.parts_render}`, alt: 'El sprite lateral y sus partes', loading: 'lazy',
           onclick: () => showRender({ ...r, render: r.parts_render }) }) : null,

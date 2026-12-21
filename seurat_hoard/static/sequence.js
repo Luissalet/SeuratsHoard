@@ -54,7 +54,7 @@ export async function openSequence() {
     canvas.width = w;
     canvas.height = h;
     canvas.getContext('2d').drawImage(image, i * w, 0, w, h, 0, 0, w, h);
-    label.textContent = (i + 1) + ' / ' + rows.length + ' · ' + pose.duration_ms + ' ms';
+    label.textContent = (i + 1) + ' / ' + rows.length + ', ' + pose.duration_ms + ' ms';
     rows.forEach((row, j) => row.inspect.setAttribute('aria-pressed', String(i === j)));
   }
 
@@ -184,7 +184,7 @@ export async function openSequence() {
         const info = [];
         if (jump.some(Boolean)) info.push(tr('Salto', 'Jump') + ' ΔX ' + jump[0] + ' · ΔY ' + jump[1]);
         if (opaque) info.push(tr('Sin transparencia', 'No transparency'));
-        row.note.textContent = info.join(' · ');
+        row.note.textContent = info.join(', ');
       });
       show(Math.min(active, rows.length - 1));
       play.disabled = rows.length < 2;

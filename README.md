@@ -42,10 +42,24 @@ Seurat's Hoard is a local app of the Hoard family (default port 5250). It has a 
 
 Use Python 3.11 or later.
 
-```
+Windows:
+
+```powershell
+git clone https://github.com/Luissalet/SeuratsHoard.git
+cd SeuratsHoard
 python -m venv .venv
 .venv\Scripts\python -m pip install -r requirements.txt
-.venv\Scripts\python -m seurat_hoard
+.venv\Scripts\python -m seurat_hoard   # http://127.0.0.1:5250
+```
+
+Linux and macOS:
+
+```sh
+git clone https://github.com/Luissalet/SeuratsHoard.git
+cd SeuratsHoard
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python -m seurat_hoard   # http://127.0.0.1:5250
 ```
 
 Open the address printed by the launcher. The default port is 5250, so with the default host and port the address is http://127.0.0.1:5250. The Hoard Hub can also start the app. Models, references, renders, exports and settings are stored in `data/` by default.

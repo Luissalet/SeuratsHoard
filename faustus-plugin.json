@@ -27,6 +27,7 @@
     "round-preview"
   ],
   "x-family": {
+    "hosted": true,
     "open": [
       {"uri": "hoard://seurat/model/{id}", "path": "/#/model/{id}"},
       {"uri": "hoard://seurat/export/{id}", "path": "/#/export/{id}"},

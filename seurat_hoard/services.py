@@ -190,4 +190,5 @@ class Services:
                 "generating": self.generator.busy(), "llm": self.llm.status(), "settings": self.settings.get()}
 
     def health(self) -> dict[str, Any]:
-        return {"models": len(self.store.list_models()), "generating": self.generator.busy()}
+        busy = self.generator.busy()
+        return {"models": len(self.store.list_models()), "generating": busy, "busy": busy}

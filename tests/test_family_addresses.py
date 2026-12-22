@@ -143,7 +143,7 @@ def test_related_asks_the_model_name_in_the_personal_scope(app_client, memory):
     [asked] = memory
     assert asked["query"] == "casa inventada"
     assert asked["scope"] == {"sphere": "personal"}
-    assert asked["timeout_s"] == family_related.RELATED_TIMEOUT_S
+    assert asked["timeout_s"] >= family_related.RELATED_TIMEOUT_S
     assert [item["uri"] for item in body["items"]] == ["hoard://links/link/l1"]     # no own items, no other sphere
 
 

@@ -29,11 +29,17 @@ RELATED_JS = r"""// related.js — <hoard-related>: «Related across the family�
 // first (the app relays the hub's /api/open), the cancelable event "hoard-related-open" (detail: {url, exact, action,
 // item}) lets a page open it its own way, a stopped app is started only after an inline confirmation, and POST
 // <endpoint>/open has the Hub open it (the app's window or bridge); a browser tab only when an older app's route cannot. "hoard-related-state"
-// (detail: {state}) reports loading | ready | empty | unavailable | private | declined | idle. declined: the app's
+// (detail: {state, reason}) reports loading | slow | ready | empty | unavailable | private | declined | idle. slow: the
+// memory is up but has not answered yet; the element keeps asking by itself for a while (the app keeps the late answer)
+// and only then says so and offers to retry. unavailable: it is stopped or it failed, and the text says which.
+// declined: the app's
 // route refused this item on purpose ({ok: false, reason: "declined"}, or HTTP 403 / 404 / 409 / 410 / 451); the
 // element then draws nothing (or the private-label when the page set one) and offers no retry. An app's icon is drawn
 // only when the server sends one (it does not unless the app asks): otherwise the app's monogram. The panel is redrawn
 // on every change and the keyboard focus stays on the same control (or the header when that control is gone).
+
+// On top of the list goes <hoard-known> (known.js, served next to this file): what the memory already knows about the thing
+// on screen (names, dated facts, figures that clash, what it was made from, notes). known="off" leaves it out.
 
 const TAG = 'hoard-related';
 const DEFAULT_ENDPOINT = '/api/family/related';
@@ -42,6 +48,10 @@ const COLLAPSE_KEY = 'hoard-related:collapsed';
 const WATCHED = ['uri', 'item-title', 'title', 'text-from', 'scope', 'endpoint', 'limit', 'lang', 'private-label'];
 // Attributes that only change what is drawn, not what is asked.
 const DRAWN_ONLY = new Set(['lang', 'private-label']);
+// What the panel on top of the list shares with this element.
+const SHARED = ['uri', 'item-title', 'text-from', 'scope', 'lang'];
+let knownReady = null;
+const loadKnown = () => (knownReady ??= import(import.meta.url.replace(/related\.js(?=[?#]|$)/, 'known.js')).then(() => true, () => false));
 // Answers of the app's own route that mean «not for this item» rather than «the memory does not answer».
 const DECLINED_STATUS = new Set([403, 404, 409, 410, 451]);
 
@@ -60,10 +70,16 @@ function unwatchPrivacy(element) {
   if (!live.size && privacy) { privacy.disconnect(); privacy = null; }
 }
 
+/** How long to wait before asking again, each time the memory is still at it (the app itself waits a little too). */
+const SLOW_WAITS = [500, 1000, 2000, 3000, 4000];
+
 const TEXT = {
   es: {
     heading: 'Relacionado en la familia', loading: 'Buscando en las otras aplicaciones…',
-    empty: 'Nada relacionado en otras aplicaciones', unavailable: 'La memoria de la familia no responde ahora.',
+    empty: 'Nada relacionado en otras aplicaciones', slow: 'La memoria tarda. Sigo buscando.',
+    why: { slow: 'La memoria tarda demasiado en contestar.', hub_down: 'El Hub no responde.', app_down: 'La memoria está parada.',
+      app_missing: 'El Hub no tiene la memoria instalada.', tool_missing: 'La memoria es de una versión que no sabe contestar a esto.',
+      auth: 'El Hub no reconoce a esta aplicación.', memory_error: 'La memoria ha dado un error.', error: 'No se ha podido preguntar a la memoria.' },
     retry: 'Reintentar', private: 'Página privada: no se consulta la memoria.', count: (n) => `${n}`,
     openFailed: 'No se pudo abrir ese elemento.', notExact: 'Abierto en su aplicación (no en el sitio exacto).',
     scopes: { work: 'Trabajo', personal: 'Personal', freelance: 'Por cuenta propia' },
@@ -74,7 +90,10 @@ const TEXT = {
   },
   en: {
     heading: 'Related across the family', loading: 'Looking in the other apps…',
-    empty: 'Nothing related in other apps', unavailable: 'The family memory is not answering right now.',
+    empty: 'Nothing related in other apps', slow: 'The memory is taking a while. Still looking.',
+    why: { slow: 'The memory is taking too long to answer.', hub_down: 'The Hub is not answering.', app_down: 'The memory is stopped.',
+      app_missing: 'The Hub does not have the memory installed.', tool_missing: 'This version of the memory cannot answer this.',
+      auth: 'The Hub does not recognise this app.', memory_error: 'The memory gave an error.', error: 'The memory could not be asked.' },
     retry: 'Retry', private: 'Private page: the memory is not asked.', count: (n) => `${n}`,
     openFailed: 'That item could not be opened.', notExact: 'Opened in its app (not at the exact place).',
     scopes: { work: 'Work', personal: 'Personal', freelance: 'Freelance' },
@@ -87,46 +106,45 @@ const TEXT = {
 
 const CSS = `
 :host { display: block; min-width: 0; max-width: 100%; box-sizing: border-box;
-  --_bg: var(--hoard-surface, #1e2121); --_raised: var(--hoard-elevated, #282b2c); --_hover: var(--hoard-hover, #303334);
-  --_line: var(--hoard-border, #3a3d3e); --_text: var(--hoard-text, #e1eaec); --_muted: var(--hoard-text-muted, #b4bcbe);
-  --_dim: var(--hoard-text-dim, #9ba4a6); --_accent: var(--hoard-accent, #d5b575);
-  --_soft: var(--hoard-accent-soft, rgba(213, 181, 117, 0.14)); --_radius: var(--hoard-radius-lg, 10px);
-  --_font: var(--hoard-font-sans, system-ui, sans-serif); --_serif: var(--hoard-font-serif, Georgia, serif);
-  color: var(--_text); font: 14px/1.45 var(--_font); }
+  --_raised: var(--hoard-elegido, var(--hoard-elevated, #282b2c)); --_hover: var(--hoard-pasar, var(--hoard-hover, #303334));
+  --_line: var(--hoard-linea-suave, var(--hoard-border, #3a3d3e)); --_text: var(--hoard-tinta, var(--hoard-text, #e1eaec));
+  --_muted: var(--hoard-tinta-2, var(--hoard-text-muted, #b4bcbe)); --_dim: var(--hoard-tinta-3, var(--hoard-text-dim, #9ba4a6));
+  --_accent: var(--hoard-acento, var(--hoard-accent, #d5b575)); --_soft: var(--hoard-acento-velo, var(--hoard-accent-soft, rgba(213, 181, 117, 0.14)));
+  --_font: var(--hoard-sans, var(--hoard-font-sans, system-ui, sans-serif));
+  color: var(--_text); font: 400 var(--hoard-f2, 13px)/20px var(--_font); font-variant-numeric: tabular-nums; }
 :host([hidden]) { display: none; }
 * { box-sizing: border-box; }
-.box { background: var(--_bg); border: 1px solid var(--_line); border-radius: var(--_radius); min-width: 0; overflow: hidden; }
-.head { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 40px; padding: 8px 12px; border: 0;
-  background: transparent; color: var(--_text); font: 600 13px/1.3 var(--_font); text-align: start; cursor: pointer; }
+.box { min-width: 0; overflow: hidden; }
+.head { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; padding: 4px 12px; border: 0;
+  background: transparent; color: var(--_dim); font: 500 var(--hoard-f1, 12.5px)/20px var(--_font); text-align: start; cursor: pointer; }
 .head:hover { background: var(--_hover); }
 .head:focus-visible, a:focus-visible, .retry:focus-visible { outline: 2px solid var(--_accent); outline-offset: -2px; }
-.title { flex: 1 1 auto; min-width: 0; font-family: var(--_serif); letter-spacing: .01em; overflow-wrap: anywhere; }
-.badge { flex: none; min-width: 20px; padding: 1px 7px; border-radius: 999px; background: var(--_soft); color: var(--_accent);
-  font: 600 12px/18px var(--_font); text-align: center; }
-.chev { flex: none; width: 10px; height: 10px; border-right: 2px solid var(--_dim); border-bottom: 2px solid var(--_dim);
+.title { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.badge { flex: none; color: var(--_dim); font: 400 var(--hoard-f0, 11.5px)/20px var(--_font); }
+.chev { flex: none; width: 7px; height: 7px; margin: 0 3px; border-right: 1.5px solid var(--_dim); border-bottom: 1.5px solid var(--_dim);
   transform: rotate(45deg) translate(-2px, -2px); transition: transform .15s; }
 .box[data-collapsed] .chev { transform: rotate(-45deg); }
 .box[data-collapsed] .body { display: none; }
-.body { border-top: 1px solid var(--_line); padding: 4px 0 6px; }
+.body { padding: 0 0 6px; }
 .note { margin: 0; padding: 8px 12px; color: var(--_dim); font-size: 13px; overflow-wrap: anywhere; }
 .retry { margin: 0 12px 8px; height: 28px; padding: 0 10px; border: 1px solid var(--_line); border-radius: 6px;
   background: transparent; color: var(--_muted); font: 500 12px/1 var(--_font); cursor: pointer; }
 .retry:hover { background: var(--_raised); color: var(--_text); }
 .group { padding: 4px 0; min-width: 0; }
-.app { display: flex; align-items: center; gap: 6px; margin: 0; padding: 6px 12px 2px; color: var(--_muted);
-  font: 600 11px/1.3 var(--_font); letter-spacing: .06em; text-transform: uppercase; min-width: 0; }
+.app { display: flex; align-items: center; gap: 6px; margin: 0; padding: 4px 12px 1px; color: var(--_dim);
+  font: 400 var(--hoard-f0, 11.5px)/18px var(--_font); min-width: 0; }
 .app span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .icon { flex: none; width: 16px; height: 16px; border-radius: 4px; object-fit: cover; }
-.mono { flex: none; display: inline-grid; place-items: center; width: 16px; height: 16px; border-radius: 4px;
-  background: var(--_soft); color: var(--_accent); font: 700 10px/1 var(--_font); letter-spacing: 0; }
+.mono { flex: none; display: inline-grid; place-items: center; width: 14px; height: 14px; border-radius: 3px;
+  background: var(--_raised); color: var(--_muted); font: 600 9.5px/1 var(--_font); }
 ul { list-style: none; margin: 0; padding: 0; }
 li { margin: 0; min-width: 0; }
-a { display: block; padding: 6px 12px; color: inherit; text-decoration: none; min-width: 0; border-radius: 0; }
+a { display: block; padding: 4px 12px; color: inherit; text-decoration: none; min-width: 0; border-radius: 0; }
 a:hover { background: var(--_hover); }
 a[aria-busy="true"] { opacity: .65; }
-.name { display: block; color: var(--_text); font-weight: 600; overflow-wrap: anywhere; }
+.name { display: block; color: var(--_text); font-weight: 500; overflow-wrap: anywhere; }
 .snip { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin-top: 1px;
-  color: var(--_muted); font-size: 13px; overflow-wrap: anywhere; }
+  color: var(--_muted); font-size: var(--hoard-f1, 12.5px); overflow-wrap: anywhere; }
 .snip mark { background: var(--_soft); color: var(--_text); border-radius: 2px; padding: 0 1px; }
 .meta, .scope { display: block; overflow-wrap: anywhere; margin-top: 2px; color: var(--_dim); font-size: 12px; }
 .sk { padding: 8px 12px; }
@@ -224,6 +242,7 @@ class HoardRelated extends HTMLElement {
 
   connectedCallback() {
     watchPrivacy(this);
+    this._shareKnown();
     // Back in the document: a private page (or a page no longer private) is followed at once.
     if (this._private() !== (this._state === 'private')) this._stale = true;
     if (this._private() && this._state !== 'private') this._setState('private');
@@ -245,7 +264,7 @@ class HoardRelated extends HTMLElement {
     this._observer = null;
     unwatchPrivacy(this);
     // A question cut short (or about to be asked) is asked again once the element is back.
-    if (this._state === 'loading' || this._ctl) this._stale = true;
+    if (this._state === 'loading' || this._state === 'slow' || this._ctl) this._stale = true;
     this._cancel();
     this._visible = false;
   }
@@ -256,13 +275,27 @@ class HoardRelated extends HTMLElement {
       if (this.isConnected) this._render();
       if (name === 'private-label') return;
     }
+    this._shareKnown();
     this._cancel();
     this._stale = true;           // also while out of the document: the next connection asks again
     if (this.isConnected && this._visible) this._schedule();
   }
 
+  /** The panel of what is already known, on top of the list, about the same thing. An app without its route shows none. */
+  async _shareKnown() {
+    if (this.getAttribute('known') === 'off' || (this._known === undefined && !(await loadKnown())) || !this.isConnected) return;
+    const known = this._known ??= Object.assign(document.createElement('hoard-known'), { slot: '' });
+    for (const name of SHARED) {
+      const value = name === 'item-title' ? this._itemTitle() : this.getAttribute(name);
+      if (value) { if (known.getAttribute(name) !== value) known.setAttribute(name, value); } else known.removeAttribute(name);
+    }
+    known.toggleAttribute('data-nested', true);
+    if (known.getRootNode() !== this._root) this._root.prepend(known);
+  }
+
   /** Public: ask again now (when on screen), dropping what is shown and re-reading data-private. */
   refresh() {
+    this._known?.refresh?.();
     this._cancel();
     this._stale = true;
     if (this._private()) { this._setState('private'); return; }
@@ -310,6 +343,7 @@ class HoardRelated extends HTMLElement {
 
   _cancel() {
     clearTimeout(this._timer);
+    this._tries = 0;
     this._seq += 1;
     if (this._ctl) this._ctl.abort();
     this._ctl = null;
@@ -324,7 +358,17 @@ class HoardRelated extends HTMLElement {
     this._state = state;
     this._data = data;
     this._render();
-    this.dispatchEvent(new CustomEvent('hoard-related-state', { detail: { state }, bubbles: true, composed: true }));
+    this.dispatchEvent(new CustomEvent('hoard-related-state',
+      { detail: { state, reason: (data && data.reason) || null }, bubbles: true, composed: true }));
+  }
+
+  /** Why there is no answer, in the words of WHY: too slow, the Hub or the memory stopped, or an error. */
+  _why() {
+    const why = this._t().why;
+    const { reason, detail } = this._data || {};
+    if (reason === 'timeout' || reason === 'busy') return why.slow;
+    if (reason === 'memory_unavailable') return why[detail] || why.app_down;
+    return why[reason] || why.error;
   }
 
   async _load() {
@@ -337,7 +381,7 @@ class HoardRelated extends HTMLElement {
     const seq = ++this._seq;
     const ctl = new AbortController();
     this._ctl = ctl;
-    this._setState('loading');
+    if (!this._tries) this._setState('loading');
     const params = new URLSearchParams();
     if (uri) params.set('uri', uri);
     if (title) params.set('title', title);
@@ -361,6 +405,15 @@ class HoardRelated extends HTMLElement {
     if (seq !== this._seq) return;
     this._ctl = null;
     if (body && body.ok === false && body.reason === 'declined') { this._setState('declined', body); return; }
+    // Slow is not down: the app goes on with the question and keeps its answer, so asking again collects it.
+    if (body && body.ok === false && (body.reason === 'timeout' || body.reason === 'busy') && this._tries < SLOW_WAITS.length) {
+      const wait = SLOW_WAITS[this._tries];
+      this._tries += 1;
+      if (this._state !== 'slow') this._setState('slow', body);
+      this._schedule(wait);
+      return;
+    }
+    this._tries = 0;
     if (!body || body.ok !== true) { this._setState('unavailable', body); return; }
     this._setState(Array.isArray(body.items) && body.items.length ? 'ready' : 'empty', body);
   }
@@ -384,7 +437,7 @@ class HoardRelated extends HTMLElement {
     // entry), or to the header when that control is gone, so a keyboard user never lands on the page's body.
     const focused = root.activeElement;
     const focusKey = focused && focused.dataset ? focused.dataset.focusKey || 'head' : null;
-    [...root.childNodes].forEach((n) => { if (n.nodeName !== 'STYLE') n.remove(); });
+    [...root.childNodes].forEach((n) => { if (n.nodeName !== 'STYLE' && n !== this._known) n.remove(); });
     const label = (this.getAttribute('private-label') || '').trim();
     // Declined by the app: nothing at all, or the page's private-label when it set one.
     if (this._state === 'declined' && !label) { this._restoreFocus(focusKey); return; }
@@ -414,17 +467,18 @@ class HoardRelated extends HTMLElement {
     body.id = 'hr-body';
     const live = el('p', 'live');
     live.setAttribute('aria-live', 'polite');
-    if (this._state === 'loading') {
+    if (this._state === 'loading' || this._state === 'slow') {
       body.setAttribute('aria-busy', 'true');
       const sk = el('div', 'sk');
       sk.setAttribute('aria-hidden', 'true');
       sk.append(el('i'), el('i'), el('i'));
-      body.append(sk, sk.cloneNode(true));
-      live.textContent = t.loading;
+      if (this._state === 'slow') body.append(el('p', 'note', t.slow), sk);
+      else body.append(sk, sk.cloneNode(true));
+      live.textContent = this._state === 'slow' ? t.slow : t.loading;
     } else if (this._state === 'empty') {
       body.append(el('p', 'note', t.empty));
     } else if (this._state === 'unavailable') {
-      body.append(el('p', 'note', t.unavailable));
+      body.append(el('p', 'note', this._why()));
       const retry = el('button', 'retry', t.retry);
       retry.type = 'button';
       retry.dataset.focusKey = 'retry';

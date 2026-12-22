@@ -29,8 +29,11 @@ same contract as the rest without touching their existing endpoints.
 from __future__ import annotations
 
 import base64
+import contextlib
+import contextvars
 import json
 import http.client
+import logging
 import os
 import socket
 import threading
@@ -39,6 +42,9 @@ from typing import Any, Callable, Optional
 from urllib.parse import urlsplit
 
 from ._hubclient import fetch, fetch_detailed, hub_url
+from . import trace
+
+log = logging.getLogger("hoard_link.family")
 
 try:  # only for install_fastapi; the rest of the module is standard library
     from fastapi import Request as _Request
@@ -102,14 +108,41 @@ def _headers() -> dict[str, str]:
     return {"Authorization": "Bearer " + tok, **({"X-Hoard-App": app} if app else {})}
 
 
-def _post(path: str, body: dict[str, Any], timeout: float) -> tuple[Optional[int], Any]:
-    return fetch(_hub() + path, body, method="POST", timeout=timeout, headers=_headers())
+def _post(path: str, body: dict[str, Any], timeout: float, *, trace_call: bool = False) -> tuple[Optional[int], Any]:
+    base, headers = _hub(), _headers()
+    if trace_call and trace.enabled() and trace.loopback(base):
+        headers[trace.HEADER] = trace.current_header(new=True)
+    return fetch(base + path, body, method="POST", timeout=timeout, headers=headers)
+
+
+class Muted(BaseException):
+    """Code running inside :func:`muted` tried to reach the hub or another app. Not an ``Exception``: a tool that
+    catches everything must not swallow it."""
+
+
+_muted: contextvars.ContextVar[bool] = contextvars.ContextVar("hoard_family_muted", default=False)
+
+
+@contextlib.contextmanager
+def muted():
+    """While the block runs (a rehearsal that will be rolled back), events are not sent and asking the hub, another app
+    or the model raises :class:`Muted`: neither could be taken back."""
+    mark = _muted.set(True)
+    try:
+        yield
+    finally:
+        _muted.reset(mark)
+
+
+def _reach(what: str) -> None:
+    if _muted.get():
+        raise Muted(what)
 
 
 def emit(type: str, data: Optional[dict[str, Any]] = None, *, block: bool = False, timeout: float = 3.0) -> bool:
     """Send an event. Returns True when it was *accepted* (only meaningful
     with ``block=True``); otherwise True means "queued"."""
-    if not _state.get("enabled", True) or not _state.get("app"):
+    if _muted.get() or not _state.get("enabled", True) or not _state.get("app"):
         return False
     body = {"type": str(type), "source": _state["app"], "data": data or {}}
 
@@ -132,9 +165,10 @@ def emit(type: str, data: Optional[dict[str, Any]] = None, *, block: bool = Fals
 def call(app: str, tool: str, arguments: Optional[dict[str, Any]] = None, *, timeout: float = 120.0) -> dict[str, Any]:
     """Call ``tool`` of ``app`` through the hub. Same result shape as the
     hub's proxy: ``{ok, app, tool, status, result|error, ms}``."""
+    _reach(f"{app}.{tool}")
     endpoint = "/api/agent/call" if app == "hub" else f"/api/apps/{app}/call"
     status_, body = _post(endpoint, {"tool": tool, "arguments": arguments or {}, "timeout_s": timeout},
-                          timeout + 5.0)
+                          timeout + 5.0, trace_call=True)
     if status_ is None:
         return {"ok": False, "app": app, "tool": tool, "status": None, "error": f"hub not reachable at {_hub()}"}
     if isinstance(body, dict):
@@ -160,6 +194,7 @@ def chat(messages: list[dict[str, Any]], *, capability: str = "llm", images: Opt
     ``http_<code>`` and ``code`` carries the hub's own word (``gpu_busy``, ``bad_request``...). Same semantics
     as the Node helper ``chat()`` in ``hoard-link.js``.
     An interrupted HTTP error body is reported as ``http_<code>``."""
+    _reach("the model")
     body: dict[str, Any] = {"capability": capability, "messages": list(messages or []), "timeout_s": timeout}
     if images:
         body["images"] = [i if isinstance(i, str) else base64.b64encode(bytes(i)).decode("ascii") for i in images]
@@ -208,6 +243,7 @@ def stream_chat(messages: list[dict[str, Any]], *, capability: str = "llm", imag
     Heartbeats identify Hub waiting, never tokens. No retry after partial output.
     ``timeout`` includes queue/model; ``idle_timeout`` bounds upstream inactivity.
     """
+    _reach("the model")
     body = {"messages": list(messages or []), "capability": capability, "stream": True,
             "timeout_s": timeout, "idle_timeout_s": idle_timeout}
     if images:
@@ -410,9 +446,17 @@ class _AgentCallsMiddleware:
         if scope.get("type") != "http" or scope.get("method") != "POST":
             return await self.app(scope, receive, send)
         path = str(scope.get("path") or "")
-        if not path.startswith(self.prefix) or path in (self.prefix + "call", self.prefix + "tools"):
+        if not path.startswith(self.prefix):
             return await self.app(scope, receive, send)
-        tool = path[len(self.prefix):].strip("/")
+        header = next((value.decode("latin-1") for key, value in scope.get("headers", ())
+                       if key.lower() == b"x-hoard-trace"), None)
+        with trace.incoming(header if trace.enabled() else None):
+            if path in (self.prefix + "call", self.prefix + "tools"):
+                return await self.app(scope, receive, send)
+            await self._record_per_tool(path[len(self.prefix):].strip("/"), scope, receive, send)
+
+    async def _record_per_tool(self, tool, scope, receive, send):
+        """Keep the existing per-tool audit separate from trace propagation."""
         t0 = time.monotonic()
         status_holder = {"status": 0}
 
@@ -440,14 +484,19 @@ def _write_token_if_missing(path: str) -> str:
 
 def install_fastapi(app: Any, app_id: str, data_dir: str, *, contract: bool = True, instructions: str = "",
                     descriptions: Optional[dict[str, str]] = None, token: bool = True,
-                    mcp_source: Optional[str] = None, protect_tool_routes: bool = False) -> dict[str, Any]:
+                    mcp_source: Optional[str] = None, protect_tool_routes: bool = False, proposals: Any = None) -> dict[str, Any]:
     """Wire a FastAPI app into the family. With ``contract=True`` also adds
     ``GET /api/agent/tools`` and ``POST /api/agent/call`` built from the
     app's existing ``POST /api/agent/<tool>`` routes (their pydantic body
     model gives the schema; ``descriptions`` or the endpoint docstring the
     text), guarded by a bearer token written to ``<data>/mcp-token``. The
     ``protect_tool_routes=True`` also requires the token on the existing
-    per-tool routes. The catalogue remains readable without a token."""
+    per-tool routes. The catalogue remains readable without a token.
+
+    ``proposals`` (:class:`hoard_link.fam_proposals.Proposals`) adds the
+    common ``proposal_*`` tools and lets a write be made as a proposal, as in
+    ``agentkit.make_agent_router`` (docs/commons/proposals.md). Without it
+    such a write is refused with ``proposals_unsupported``, not applied."""
     from pathlib import Path
     data_dir = str(data_dir)
     token_file = str(Path(data_dir) / "mcp-token")
@@ -524,10 +573,107 @@ def install_fastapi(app: Any, app_id: str, data_dir: str, *, contract: bool = Tr
                         "annotations": {"readOnlyHint": _looks_read_only(name)}})
         return out
 
+    def run_route(name: str, args: Any) -> Any:
+        """The tool's own answer (an awaitable when its endpoint is one)."""
+        route = _routes()[name]
+        model = _body_model(route)
+        if model is None:
+            return route.endpoint()
+        return route.endpoint(model.model_validate(args if isinstance(args, dict) else {}))
+
+    def value_of(result: Any) -> Any:
+        """What an endpoint answered as plain data, for the rehearsal to give back."""
+        body = getattr(result, "body", None)
+        if isinstance(body, bytes) and hasattr(result, "status_code"):
+            try:
+                return json.loads(body)
+            except ValueError:
+                return {"ok": 200 <= int(result.status_code) < 300}
+        return result.model_dump(mode="json") if hasattr(result, "model_dump") else result
+
+    class _RouteTool:
+        undo = capture = track = input_model = None
+        capped = True
+
+        def __init__(self, name: str, description: str) -> None:
+            self.name, self.description = name, description
+
+    if proposals is not None:
+        def listed_tools() -> dict[str, Any]:
+            return {t["name"]: _RouteTool(t["name"], t["description"]) for t in catalogue()}
+
+        proposals.wire(listed_tools, lambda _ctx, name, args: value_of(run_route(name, args)))
+
+    async def as_proposal(request: Any, body: dict[str, Any], name: str, args: dict[str, Any], known: bool) -> Any:
+        """The answer of a call that belongs to a proposal, or None to run it as always."""
+        import asyncio
+
+        def clean(value: Any, limit: int = 80) -> str:
+            return "".join(c for c in str(value or "") if c.isprintable()).strip()[:limit]
+
+        head = request.headers
+        agent = clean(head.get("x-agent-id") or body.get("agent") or body.get("caller"))
+        session = clean(head.get("x-agent-session") or body.get("_session") or body.get("session"), 120)
+        mode = clean(args.get("_mode") or body.get("mode") or head.get("x-hoard-mode"), 20).lower()
+        wanted = clean(args.get("_proposal") or body.get("proposal") or head.get("x-hoard-proposal"))
+        if proposals is None:
+            args.pop("_mode", None), args.pop("_proposal", None)
+            if known and not _looks_read_only(name) and (mode == "propose" or wanted):
+                return JSONResponse({"ok": False, "code": "proposals_unsupported",
+                                     "error": f"{app_id} does not keep proposals yet, so {name} was not run.",
+                                     "hint": "Tell the person what you would change, or repeat it without the proposal if they agree."},
+                                    status_code=409)
+            return None
+        if not known:
+            return await asyncio.to_thread(proposals.call_tool, name, args, agent=agent, session=session)
+        reason = clean(body.get("reason") or args.get("reason"), 300)
+        work = await asyncio.to_thread(lambda: proposals.plan(name, args, write=not _looks_read_only(name), agent=agent,
+                                                              session=session, mode=mode, proposal=wanted, reason=reason))
+        return None if work is None else await asyncio.to_thread(work)
+
+    async def _watch(request: Any, body: dict[str, Any], name: str, args: dict[str, Any]) -> Any:
+        """Read what a write may change, before it runs; the answer writes its journal line afterwards."""
+        import asyncio
+
+        def clean(value: Any, limit: int = 80) -> str:
+            return "".join(c for c in str(value or "") if c.isprintable()).strip()[:limit]
+
+        head, engine = request.headers, proposals.changes
+        agent = clean(head.get("x-agent-id") or body.get("agent") or body.get("caller"))
+        session = clean(head.get("x-agent-session") or body.get("_session") or body.get("session"), 120)
+        reason = clean(body.get("reason") or args.get("reason"), 300)
+        if _looks_read_only(name):
+            engine.looked(name, args, session or agent)
+            return None
+        try:
+            watch = await asyncio.to_thread(lambda: engine.begin(name, args, session=session or agent))
+        except Exception:  # noqa: BLE001 - the write goes on; its line says that it was not seen
+            log.debug("could not look at what %s will change", name, exc_info=True)
+            watch = None
+
+        async def done(result: Any, ok: bool, ms: int, error: str) -> None:
+            try:
+                await asyncio.to_thread(lambda: engine.note(watch, name, args, value_of(result) if ok else None, agent=agent, session=session,
+                                                            reason=reason, ok=ok, error=error, ms=ms))
+            except Exception:  # noqa: BLE001 - the journal never breaks a write that already happened
+                engine.drop(watch)
+                log.debug("could not journal %s", name, exc_info=True)
+
+        return done
+
     async def tools_route(_request: _Request) -> Any:
         cat = catalogue()
+        if proposals is not None:                                  # whether each write can be taken back is said before it is made
+            cat = [t if t["annotations"].get("readOnlyHint") else {**t, "x-undo": proposals.changes.promise(t["name"], t["annotations"])} for t in cat]
+        text = instructions
+        if proposals is not None:
+            taken = {t["name"] for t in cat}
+            cat += [t for t in proposals.catalog() if t["name"] not in taken]
+            text = (text + "\n\n" if text else "") + (
+                "To change something without touching it until the person decides, call proposal_open first: your next writes are "
+                "kept apart as changes, reads show them, and proposal_ready hands them over.")
         installed["tools"] = [t["name"] for t in cat]
-        return {"instructions": instructions, "tools": cat, "contract": "shared", "app": app_id}
+        return {"instructions": text, "tools": cat, "contract": "shared", "app": app_id}
 
     async def call_route(request: _Request) -> Any:
         import secrets as _secrets
@@ -546,12 +692,19 @@ def install_fastapi(app: Any, app_id: str, data_dir: str, *, contract: bool = Tr
         args = body.get("arguments") or body.get("args") or {}
         routes = _routes()
         route = routes.get(name)
-        if route is None:
+        if route is None and not (proposals is not None and proposals.has_tool(name)):
             return JSONResponse({"ok": False, "error": f"unknown tool: {name}", "tools": sorted(routes)}, status_code=404)
-        model = _body_model(route)
+        model = _body_model(route) if route is not None else None
+        args = dict(args) if isinstance(args, dict) else {}
         t0 = time.monotonic()
+        watched: Any = None
         try:
-            if model is not None:
+            apart = await as_proposal(request, body, name, args, route is not None)
+            if apart is None and proposals is not None:
+                watched = await _watch(request, body, name, args)
+            if apart is not None:
+                result = apart
+            elif model is not None:
                 parsed = model.model_validate(args if isinstance(args, dict) else {})
                 result = route.endpoint(parsed)
             else:
@@ -565,22 +718,51 @@ def install_fastapi(app: Any, app_id: str, data_dir: str, *, contract: bool = Tr
             if type(exc).__name__ == "ValidationError":
                 status_ = 400
             record_call(name, False, ms, caller=str(body.get("caller") or ""), error=msg)
+            if watched is not None:
+                await watched(None, False, ms, msg)
             return JSONResponse({"ok": False, "error": msg, "code": getattr(exc, "code", None)}, status_code=int(status_))
         ms = int((time.monotonic() - t0) * 1000)
         record_call(name, True, ms, caller=str(body.get("caller") or ""))
+        if watched is not None:
+            await watched(result, int(getattr(result, "status_code", 200)) < 400, ms, "")
         if hasattr(result, "body") and hasattr(result, "status_code"):
             return result  # already a Response
         return result
 
+    async def changes_route(request: _Request) -> Any:
+        """What the agents changed, and undoing any of it (:mod:`hoard_link.fam_undo`)."""
+        import asyncio
+        import secrets as _secrets
+        from .fam_undo import answer
+        header = request.headers.get("authorization", "")
+        given = header[7:].strip() if header.lower().startswith("bearer ") else ""
+        expected = _token()
+        if token and (not given or not expected or not _secrets.compare_digest(given, expected)):
+            return JSONResponse({"ok": False, "error": "Invalid MCP token."}, status_code=401)
+        verb = {"plan": "plan", "apply": "apply"}.get(request.url.path.rstrip("/").rsplit("/", 1)[-1], "list")
+        asked: Any = dict(request.query_params)
+        if verb != "list":
+            try:
+                asked = await request.json()
+            except Exception:  # noqa: BLE001
+                asked = {}
+        found, status_ = await asyncio.to_thread(answer, proposals.changes, verb, asked if isinstance(asked, dict) else {})
+        return JSONResponse(found, status_code=status_, headers={"Cache-Control": "no-store"})
+
+    before = len(getattr(getattr(app, "router", None), "routes", None) or [])
     app.add_api_route(prefix + "tools", tools_route, methods=["GET"], include_in_schema=False)
     app.add_api_route(prefix + "call", call_route, methods=["POST"], include_in_schema=False)
+    if proposals is not None:
+        app.add_api_route(prefix + "changes", changes_route, methods=["GET"], include_in_schema=False)
+        app.add_api_route(prefix + "changes/plan", changes_route, methods=["POST"], include_in_schema=False)
+        app.add_api_route(prefix + "changes/apply", changes_route, methods=["POST"], include_in_schema=False)
     # Routes match in order, and an app that serves a built frontend usually
     # ends with a catch-all (GET /{path:path} → index.html, or /api/{rest} →
     # 404). Installed last, ours would never be reached: move them first.
     routes = getattr(getattr(app, "router", None), "routes", None)
-    if isinstance(routes, list) and len(routes) >= 2:
-        ours = routes[-2:]
-        del routes[-2:]
+    if isinstance(routes, list) and len(routes) > before:
+        ours = routes[before:]
+        del routes[before:]
         routes[0:0] = ours
     installed["contract"] = True
     return installed
@@ -639,5 +821,5 @@ def _looks_read_only(name: str) -> bool:
                                                                   "update", "review", "import") for p in parts)
 
 
-__all__ = ["configure", "status", "emit", "call", "chat", "stream_chat", "link_status", "record_call", "health_block", "install_fastapi",
+__all__ = ["configure", "status", "emit", "muted", "Muted", "call", "chat", "stream_chat", "link_status", "record_call", "health_block", "install_fastapi",
            "descriptions_from_fastmcp_source", "FAMILY_VERSION"]

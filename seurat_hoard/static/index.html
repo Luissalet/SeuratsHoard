@@ -26,7 +26,7 @@
       <button class="btn small" id="btn-rename" title="Cambiar el nombre">Renombrar</button>
       <button class="btn small" id="btn-versions" title="Versiones anteriores">Versiones</button>
       <button class="btn small" id="btn-import" title="Abrir un .vox de MagicaVoxel o un .schem de Minecraft (WorldEdit)">Importar .vox / .schem</button>
-      <button class="btn small danger" id="btn-delete" title="Mover a la papelera">Eliminar</button>
+      <button class="btn small danger" id="btn-delete" title="Mover a la papelera">Borrar</button>
       <input type="file" id="file-vox" accept=".vox,.schem" hidden>
     </div>
 
@@ -62,7 +62,7 @@
         <div class="vp-hint" id="empty-hint" hidden>
           <b>Modelo vacío.</b> Haz clic en el suelo para poner el primer voxel, o sube una imagen en <a href="#" data-goto="refs">Referencias</a>.
         </div>
-        <div class="vp-help">Botón derecho: girar. Rueda: acercar. Mayús + derecho: desplazar</div>
+        <div class="vp-help">Botón derecho: girar · Rueda: acercar · Mayús + derecho: desplazar</div>
         <div class="preview-bar" id="preview-bar" tabindex="-1" hidden>
           <span id="preview-text">Vista previa</span>
           <button class="btn small primary" id="preview-save" title="Guarda esta ronda como un modelo nuevo para editarlo">Guardar como modelo</button>
@@ -79,7 +79,6 @@
         <button class="btn small add-color" id="btn-add-color" title="Añadir un color a la paleta">+ Color</button>
         <input type="color" id="color-input" class="color-input" tabindex="-1" aria-hidden="true">
       </div>
-      <hoard-proposal id="proposal" hidden></hoard-proposal>
       <hoard-related id="related" limit="6" hidden></hoard-related>
     </section>
 
@@ -331,7 +330,6 @@
   <div class="toasts" id="toasts" aria-live="polite"></div>
   <div class="dropveil" id="dropveil" hidden><div>Suelta para subir las imágenes<br><small>(.vox o .schem para importar un modelo)</small></div></div>
   <script type="module" src="/api/family/related.js"></script>
-  <script type="module" src="/api/family/proposals.js"></script>
   <script type="module" src="/app.js"></script>
 </body>
 </html>

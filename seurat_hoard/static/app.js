@@ -61,7 +61,7 @@ const editor = new Editor($('viewport'), {
       return;
     }
     const [x, y, z] = info.cell;
-    $('st-cursor').textContent = info.floor ? `Suelo: x ${x} · z ${z}` : `Cursor: x ${x}, y ${y}, z ${z}${info.color ? ` · color ${info.color}` : ''}`;
+    $('st-cursor').textContent = info.floor ? `Suelo: x ${x} · z ${z}` : `Cursor: x ${x} · y ${y} · z ${z}${info.color ? ` · color ${info.color}` : ''}`;
   },
   onPick: (c) => toast(`Color ${c}: ${editor.palette[c - 1]}`),
   onHistory: (u, r) => { $('tb-undo').disabled = !u; $('tb-redo').disabled = !r; },
@@ -325,9 +325,6 @@ function setRoute(id) {
 
 function drawRelated(m) {
   const box = $('related');
-  const proposal = $('proposal');
-  proposal.hidden = !m;
-  if (m) proposal.setAttribute('uri', m.uri); else proposal.removeAttribute('uri');
   box.hidden = !m;
   if (!m) {
     box.removeAttribute('uri');
@@ -438,13 +435,27 @@ async function openModel(id, { keepCamera = false, quiet = false, keepAddress = 
   return m;
 }
 
-// a change of an agent was kept or undone: show the model as it is now
-document.addEventListener('hoard-proposal-applied', () => {
-  if (state.model && !state.model.preview) flushSave().then(() => openModel(state.model.id, { keepCamera: true, keepAddress: true })).then(refreshModels).catch(fail);
-});
-
 const related = $('related');
-enhance(document.body, { describe: false });
+const familyLinks = enhance(document.body, { describe: false });
+related.addEventListener('hoard-related-open', (event) => {
+  event.preventDefault();
+  const link = Array.from(related.shadowRoot.querySelectorAll('a[data-uri]'))
+    .find((a) => a.dataset.uri === event.detail.item.uri);
+  if (link) {
+    link.dataset.hoardUri = event.detail.item.uri;
+    if (event.detail.item.locator) link.dataset.hoardLocator = event.detail.item.locator;
+    else delete link.dataset.hoardLocator;
+    familyLinks.open(link).catch(fail);
+  }
+});
+for (const type of ['click', 'auxclick']) related.addEventListener(type, (event) => {
+  if (!event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey && event.button !== 1) return;
+  const link = event.composedPath().find((node) => node.dataset?.uri);
+  if (!link) return;
+  event.preventDefault();
+  link.dataset.hoardUri = link.dataset.uri;
+  familyLinks.open(link, { tab: event.ctrlKey || event.metaKey || event.button === 1 }).catch(fail);
+}, { capture: true });
 
 async function createModel(name, size) {
   const m = await api('/api/models', { method: 'POST', body: { name, size } });
@@ -527,7 +538,7 @@ $('btn-rename').addEventListener('click', async () => {
 
 $('btn-delete').addEventListener('click', async () => {
   if (!state.model || state.model.preview) { if (state.model) toast('Es una vista previa: guárdala como modelo primero.', 'err'); return; }
-  const ok = await confirmBox('Eliminar modelo', `«${state.model.name}» irá a la papelera de datos (data/trash). ¿Seguro?`, 'Eliminar', true);
+  const ok = await confirmBox('Borrar modelo', `«${state.model.name}» irá a la papelera de datos (data/trash). ¿Seguro?`, 'Borrar', true);
   if (!ok) return;
   try {
     const id = state.model.id;

@@ -32,16 +32,18 @@ import threading
 import time
 from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator, Mapping, Optional, Sequence
+from urllib.parse import parse_qsl
 from urllib.parse import quote as _quote
 
 from . import agent_journal, family
 from .agentkit import AppError
 from .atomic import write_bytes_atomic
-from .fam_proposals import (AFTER, DISCARDED, KEPT, MISSING, STORE_FILE, _around, _dump, _index_of, _load, _parse, _set_steps, _splice, _stays, diff, join_path, locate, make_anchor, place_in, same, sentences, split_path, text_steps, walk)
+from .fam_proposals import (AFTER, DISCARDED, KEPT, MISSING, STORE_FILE, _around, _dump, _index_of, _load, _parse, _plain, _set_steps, _splice, _stays, diff, join_path, locate, make_anchor, place_in, same, sentences, split_path, text_steps, walk)
 from .ids import id_time, is_ulid, new_ulid
 
 log = logging.getLogger("hoard_link.undo")
 
+ROUTE = "/api/agent/changes"
 FOLDER = "agent_changes"           # the steps of a line that is too long for the journal
 MAX_INLINE = 96 * 1024
 MAX_STEPS = 4000
@@ -514,11 +516,11 @@ class Watch:
 
 
 class _Item:
-    __slots__ = ("line", "n", "step", "state", "verdict")
+    __slots__ = ("line", "n", "step", "state", "verdict", "clash", "choice", "by")
 
     def __init__(self, line: dict[str, Any], n: Optional[int], step: Optional[dict[str, Any]]) -> None:
         self.line, self.n, self.step = line, n, step
-        self.state, self.verdict = "", None
+        self.state, self.verdict, self.clash, self.choice, self.by = "", None, None, "", None
 
     @property
     def key(self) -> str:
@@ -593,7 +595,7 @@ class Changes:
     def _trusted(self, tool: str) -> bool:
         """The app said this tool writes nothing but what ``load`` shows."""
         try:
-            return bool(self.proposals is not None and self.proposals._rehearse(tool))
+            return bool(self.proposals is not None and tool not in getattr(self.proposals, "_own_undo", ()) and self.proposals._rehearse(tool))
         except Exception:  # noqa: BLE001
             return False
 
@@ -617,6 +619,14 @@ class Changes:
             log.debug("things of %s not known", name, exc_info=True)
             return []
 
+    def _nearby(self, name: str, arguments: Mapping[str, Any]) -> list[str]:
+        near = getattr(self.proposals, "_near", None)
+        try:
+            return [str(uri) for uri in near(name, dict(arguments)) or []] if near is not None else []
+        except Exception:  # noqa: BLE001 - as with what it touches: the call goes on
+            log.debug("what %s may touch is not known", name, exc_info=True)
+            return []
+
     def looked(self, name: str, arguments: Mapping[str, Any], session: str) -> None:
         """An agent read something: the next write of its session that names only a part is probably about it."""
         if session:
@@ -634,7 +644,7 @@ class Changes:
         """Read the things a write may touch, just before it runs. ``session`` (or the agent) is who writes."""
         if self.proposals is None or not self.proposals.kinds:
             return None
-        wanted = list(dict.fromkeys([*uris, *self._touched(name, arguments)]))
+        wanted = list(dict.fromkeys([*uris, *self._touched(name, arguments), *self._nearby(name, arguments)]))
         if not wanted and session:                                 # it names a part and not the thing: try the last ones of this session
             wanted = list(self._recent.get(session, ()))
         docs = {}
@@ -653,11 +663,22 @@ class Changes:
             if watch in self._watches:
                 self._watches.remove(watch)
 
-    def _born(self, uri: str, name: str, started: float) -> bool:
+    def _makes(self, name: str, arguments: Mapping[str, Any], result: Any) -> Optional[str]:
+        """The type of thing a call made, as the app says it (``""``: the call wrote nothing)."""
+        says = getattr(self.proposals, "_creates", {}).get(name) if self.proposals is not None else None
+        return says(result if isinstance(result, Mapping) else {}, arguments) if callable(says) else says
+
+    def _born(self, uri: str, name: str, started: float, arguments: Mapping[str, Any], result: Any) -> bool:
         """The call made this thing: the app says so, or its id carries a time after the call began."""
         kind, ident = _parse(uri)[1:]
-        if self.proposals is not None and getattr(self.proposals, "_creates", {}).get(name) == kind:
+        if self._makes(name, arguments, result) == kind:
             return True
+        made = getattr(self._kind(uri), "made", None)
+        if made is not None:
+            when = made(self.proposals.context(), ident)
+            return when is not None and float(when) >= started - CLOCK_SLACK_S
+        if callable(getattr(self.proposals, "_creates", {}).get(name)):        # the app looked at the answer: that thing was there
+            return False
         return is_ulid(ident) and (id_time(ident) or 0) >= started - CLOCK_SLACK_S
 
     def end(self, watch: Optional[Watch], name: str, arguments: Mapping[str, Any], result: Any) -> dict[str, Any]:
@@ -672,10 +693,12 @@ class Changes:
             steps: list[dict[str, Any]] = []
             titles: dict[str, str] = {}
             after: dict[str, Any] = {}
+            missed = False
             for uri in list(dict.fromkeys([*watch.docs, *self._touched(name, arguments, result)])):
                 old = watch.docs.get(uri)
                 if uri not in watch.docs:
-                    if not self._born(uri, name, watch.started):
+                    if not self._born(uri, name, watch.started, arguments, result):
+                        missed = missed or self._makes(name, arguments, result) != ""
                         continue
                     old = MISSING
                 new = after[uri] = self._read(uri)
@@ -695,7 +718,7 @@ class Changes:
             self.drop(watch)
         if watch.session:
             self._remember(watch.session, [*titles, *(u for u in watch.docs if u not in titles)])
-        return {**out, **self._packed(steps, most=MAX_STEPS), "titles": titles, "seen": "all" if self._trusted(name) else "part" if steps else "none"}
+        return {**out, **self._packed(steps, most=MAX_STEPS), "titles": titles, "seen": "all" if self._trusted(name) and not missed else "part" if steps else "none"}
 
     def _packed(self, steps: list[dict[str, Any]], *, most: int = 0) -> dict[str, Any]:
         """The steps as a journal line keeps them; long ones go to a file and the line keeps how they begin."""
@@ -759,6 +782,33 @@ class Changes:
             "objects": agent_journal.default_objects(arguments, result), "error": agent_journal.mask_text(error)[:300], "ms": ms, "undoable": False, **seen})
         family.record_write(row)
         return row
+
+    def around(self, name: str, arguments: Mapping[str, Any], run: Callable[[], Any], *, agent: str = "", session: str = "", reason: str = "",
+               read_only: bool = False, uris: Iterable[str] = ()) -> Any:
+        """What an agent's call goes through in an app with its own server: ``run()``, with its line written afterwards. The
+        record never fails a call."""
+        given = _plain(dict(arguments or {}))
+        if read_only:
+            self.looked(name, given, session or agent)
+            return run()
+        t0, watch, result, problem = time.monotonic(), None, None, None
+        try:
+            watch = self.begin(name, given, session=session or agent, uris=uris)
+        except Exception:  # noqa: BLE001 - its line will say that it was not seen
+            log.warning("what %s may touch could not be read", name, exc_info=True)
+        try:
+            result = run()
+            return result
+        except Exception as error:
+            problem = error
+            raise
+        finally:
+            try:
+                self.note(watch, name, given, result, agent=agent, session=session, reason=reason, ok=problem is None, error=str(problem or ""),
+                          ms=int((time.monotonic() - t0) * 1000))
+            except Exception:  # noqa: BLE001
+                self.drop(watch)
+                log.exception("the changes of %s could not be recorded", name)
 
     def append(self, row: Mapping[str, Any]) -> dict[str, Any]:
         stored = self.journal.append({"ts": round(self.clock(), 3), **row})
@@ -848,10 +898,7 @@ class Changes:
             if step is None:
                 self._handler_check(item, picked, lines, docs)
                 continue
-            if choices.get(item.key) in ("leave", "skip"):
-                item.state = "left"
-                continue
-            uri = str(step["uri"])
+            choice, uri = choices.get(item.key, ""), str(step["uri"])
             kind = self._kind(uri)
             if kind is None:
                 item.state, item.verdict = "cannot", Verdict("cannot", None, "no_kind")
@@ -861,7 +908,13 @@ class Changes:
                 continue
             if uri not in docs:
                 docs[uri] = self._read(uri)
-            verdict = take_back(docs[uri], step, choices.get(item.key, ""))
+            verdict = take_back(docs[uri], step)
+            if choice in ("leave", "skip") and verdict.state != "conflict":
+                item.state = "left"
+                continue
+            if choice in ("merge", "force") and verdict.state == "conflict":
+                item.clash, item.choice = verdict, choice
+                verdict = take_back(docs[uri], step, choice)
             item.state, item.verdict = verdict.state, verdict
             docs[uri] = verdict.doc
             if verdict.state in ("already", "gone") and self._who(item, lines, chosen)["who"] == "agent":
@@ -909,17 +962,30 @@ class Changes:
         """The preview: per thing, what really changes, what clashes and what cannot be done."""
         things: dict[str, dict[str, Any]] = {}
         cannot: list[dict[str, Any]] = []
-        counts = {"things": 0, "back": 0, "conflicts": 0, "cannot": 0, "already": 0}
+        counts = {"things": 0, "changes": 0, "back": 0, "conflicts": 0, "cannot": 0, "already": 0}
+        goes: set[str] = set()
 
         def thing(uri: str, line: Mapping[str, Any]) -> dict[str, Any]:
             if uri not in things:
                 title = (line.get("titles") or {}).get(uri) or self._title(uri, live.get(uri), docs.get(uri))
-                things[uri] = {"uri": uri, "app": self.app, "title": title, "lines": [], "result": [], "conflicts": [], "gone": []}
+                things[uri] = {"uri": uri, "app": self.app, "title": title, "lines": [], "result": [], "conflicts": [], "settled": [], "gone": []}
             if line["id"] not in things[uri]["lines"]:
                 things[uri]["lines"].append(line["id"])
             return things[uri]
 
         chosen = {i.line["id"] for i in items}
+
+        def clash_of(item: _Item, verdict: Verdict) -> dict[str, Any]:
+            line, step = item.line, item.step or {}
+            clash = {"id": item.key, "label": step.get("label") or "", "tool": line.get("tool") or "", "path": step.get("path") or "",
+                     "op": step.get("op") or "", "before": shown(_value(step, "before"), None), "after": shown(_value(step, "after"), None),
+                     "now": shown(_value({**step, "now": verdict.now}, "now"), None), "reason": verdict.reason, "by": item.by or self._who(item, lines, chosen), "options": list(verdict.options)}
+            if verdict.merged is not None:
+                clash["merged"] = verdict.merged
+            if clash["by"]["who"] == "agent" and "also" not in clash["options"]:
+                clash["options"].append("also")
+            return clash
+
         for item in items:
             line, step = item.line, item.step
             uris = [str(step["uri"])] if step is not None else line["uris"]
@@ -940,22 +1006,21 @@ class Changes:
                 continue
             if item.state == "conflict":
                 counts["conflicts"] += 1
-                clash = {"id": item.key, "label": (step or {}).get("label") or "", "tool": line.get("tool") or "", "path": (step or {}).get("path") or "",
-                         "op": (step or {}).get("op") or "", "before": shown(_value(step or {}, "before"), None), "after": shown(_value(step or {}, "after"), None),
-                         "now": shown(_value({**(step or {}), "now": item.verdict.now}, "now"), None), "reason": item.verdict.reason, "by": self._who(item, lines, chosen), "options": list(item.verdict.options)}
-                if item.verdict.merged is not None:
-                    clash["merged"] = item.verdict.merged
-                if clash["by"]["who"] == "agent" and "also" not in clash["options"]:
-                    clash["options"].append("also")
+                clash = clash_of(item, item.verdict)
                 for uri in uris or [""]:
                     thing(uri, line)["conflicts"].append(clash)
                 continue
             counts["back"] += 1
+            goes.add(line["id"])
             for uri in uris:
                 thing(uri, line)
+            if item.clash is not None:                             # settled, and still there to be chosen otherwise
+                for uri in uris or [""]:
+                    thing(uri, line)["settled"].append({**clash_of(item, item.clash), "choice": item.choice})
         for uri, entry in things.items():
             if uri in docs:
                 entry["result"] = [self._net_public(uri, s, live.get(uri, MISSING), docs[uri]) for s in steps_between(live.get(uri, MISSING), docs[uri], uri, self._kind(uri))]
+        counts["changes"] = len(goes)
         counts["things"] = sum(1 for t in things.values() if t["result"] or t["conflicts"])
         return {"counts": counts, "things": list(things.values()), "cannot": cannot}
 
@@ -984,29 +1049,41 @@ class Changes:
                 return {"who": "agent", "agent": later.get("agent") or "", "id": later["id"], "at": later.get("ts")}
         return found
 
-    def _prepare(self, select: Mapping[str, Any], choices: Mapping[str, str]) -> tuple[list[_Item], dict[str, Any], dict[str, Any], list[dict[str, Any]]]:
-        rows = self.rows()
+    def _prepare(self, select: Mapping[str, Any], choices: Mapping[str, str]) -> tuple[list[_Item], dict[str, Any], dict[str, Any], list[dict[str, Any]], str]:
+        """The steps chosen, the things as they are and as they would be, every line, and a digest of what was looked at (the
+        same whatever is chosen for each clash)."""
+        rows, digest = self.rows(), ""
         lines = self.lines(rows)
-        select = dict(select)
+        select, met = dict(select), {}
         for _ in range(20):
             items = self._chosen(select, lines, _renames(rows, lines))
             live: dict[str, Any] = {}
             docs: dict[str, Any] = _Reading(self._read, live)
             self._simulate(items, choices, docs, lines)
-            more = [who["id"] for i in items if i.state == "conflict" and choices.get(i.key) == "also"
-                    for who in [self._who(i, lines, {x.line["id"] for x in items})] if who["who"] == "agent"]
+            digest = digest or _digest_of(items, live)
+            more = []
+            for i in items:
+                if choices.get(i.key) != "also":
+                    continue
+                if i.state == "conflict":
+                    who = self._who(i, lines, {x.line["id"] for x in items})
+                    met.setdefault(i.key, (i.verdict, who))
+                    if who["who"] == "agent":
+                        more.append(who["id"])
+                elif i.key in met:
+                    i.clash, i.by, i.choice = *met[i.key], "also"
             if not more:
                 break
             select["ids"] = [*dict.fromkeys([*(i.key for i in items), *more])]
-        return items, live, docs, lines
+        return items, live, docs, lines, digest
 
     def plan(self, select: Mapping[str, Any], choices: Optional[Mapping[str, str]] = None) -> dict[str, Any]:
         """What undoing ``select`` would do. Nothing changes. ``choices`` says what to do with each clash (``leave``,
         ``merge``, ``force``, ``also``)."""
         with self.lock:
             self.recover()
-            items, live, docs, lines = self._prepare(select, _choices(choices))
-            return {"ok": True, "app": self.app, "digest": _digest_of(items, live), **self._outline(items, live, docs, lines), **({} if items else {"nothing": True})}
+            items, live, docs, lines, digest = self._prepare(select, _choices(choices))
+            return {"ok": True, "app": self.app, "digest": digest, **self._outline(items, live, docs, lines), **({} if items else {"nothing": True})}
 
     # ------------------------------------------------------------------ doing it
     def apply(self, op: str, select: Mapping[str, Any], choices: Optional[Mapping[str, str]] = None, *, digest: str = "", by: str = "person",
@@ -1028,9 +1105,9 @@ class Changes:
                 report["undone"] += [{"id": f"{k[0]}#{k[1]}" if k[1] is not None else str(k[0]), "state": "back", "uri": (r.get("changes") or [{}])[0].get("uri", "")}
                                      for r in self.rows() if r.get("op") == op and r.get("kind") == UNDO and r.get("ok") for k in r.get("links") or ()]
                 self._go_on(op, who, report)
-            items, live, docs, lines = self._prepare(select, choices)
-            if digest and not cut and _digest_of(items, live) != digest:
-                fresh = {"ok": True, "app": self.app, "digest": _digest_of(items, live), **self._outline(items, live, docs, lines)}
+            items, live, docs, lines, seen = self._prepare(select, choices)
+            if digest and not cut and seen != digest:
+                fresh = {"ok": True, "app": self.app, "digest": seen, **self._outline(items, live, docs, lines)}
                 raise AppError("changed", "Something changed since the preview, so nothing was undone.", status=409, details={"plan": fresh})
             for i in items:
                 if i.state in ("conflict", "cannot", "left"):
@@ -1235,13 +1312,21 @@ class Changes:
             already = [i for i, line in rows.items() if line["kind"] == WRITE and matches(line, select) and line["state"] == "undone"]
             total = sum(1 for line in rows.values() if line["kind"] == WRITE and matches(line, select))
             report = self.plan(select)
-            done = None if dry_run else self.apply(new_ulid(), select, digest=report["digest"], by=by or "person", reason=reason)
+            done = None if dry_run else self.apply(new_ulid(), select, digest=report["digest"], by=by or "person", reason=reason, session=session)
         left = {str(c["id"]).partition("#")[0]: c for t in report["things"] for c in t["conflicts"]}
         never = {str(c["id"]).partition("#")[0]: c for c in report["cannot"]}
+        if done is not None:                                       # what only the real run could tell: a handler that would not
+            for item in (*done["left"], *done["failed"]):
+                line = str(item["id"]).partition("#")[0]
+                if line not in left and line not in never and line in rows:
+                    if item.get("state") == "conflict":
+                        left[line] = {"id": item["id"], "by": {"who": "person"}, "label": "", "message": item.get("error") or ""}
+                    else:
+                        never[line] = {"id": item["id"], "why": item.get("why") or item.get("code") or "failed"}
         went = {str(i["id"]).partition("#")[0] for i in done["undone"]} if done is not None else {i for t in report["things"] for i in t["lines"]} - set(left)
         items = [{**agent_journal._brief(rows[i]), "detail": {}} for i in went if i in rows and i not in left]
         result = {"session": session, "agent": agent or None, "dry_run": bool(dry_run), "undone": [], "would_undo": [],
-                  "conflicts": [{**agent_journal._brief(rows[i]), "reason": "changed_since", "message": "It was changed afterwards.", "with": c["by"], "step": c["label"]}
+                  "conflicts": [{**agent_journal._brief(rows[i]), "reason": "changed_since", "message": c.get("message") or "It was changed afterwards.", "with": c["by"], "step": c["label"]}
                                 for i, c in left.items() if i in rows],
                   "not_undoable": [{**agent_journal._brief(rows[i]), "reason": c["why"]} for i, c in never.items() if i in rows],
                   "already_undone": already, "ignored_failed": []}
@@ -1334,6 +1419,21 @@ def answer(engine: Changes, verb: str, asked: Mapping[str, Any]) -> tuple[dict[s
         return {"ok": False, **error.to_dict()}, error.status
     except (TypeError, ValueError) as error:
         return {"ok": False, "error": str(error), "code": "invalid_arguments"}, 400
+
+
+def serve(engine: Changes, method: str, path: str, query: str = "", raw: bytes = b"") -> Optional[tuple[dict[str, Any], int]]:
+    """Those routes for an app with its own server: ``(body, status)``, or None when the path is not one of them. The app looks
+    at its token before it answers."""
+    verb = path[len(ROUTE):].strip("/") if path == ROUTE or path.startswith(ROUTE + "/") else None
+    if verb is None or (method, verb) not in (("GET", ""), ("POST", "plan"), ("POST", "apply")):
+        return None
+    if not verb:
+        return answer(engine, "list", dict(parse_qsl(query)))
+    try:
+        asked = json.loads(raw or b"{}")
+    except ValueError:
+        asked = None
+    return answer(engine, verb, asked) if isinstance(asked, Mapping) else ({"ok": False, "error": "Not JSON.", "code": "invalid_arguments"}, 400)
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -1534,10 +1634,9 @@ def _short(step: Mapping[str, Any]) -> dict[str, Any]:
 def _digest_of(items: Sequence[_Item], live: Mapping[str, Any]) -> str:
     import hashlib
 
-    said = [[i.key, i.state] for i in items]
-    text = json.dumps([said, sorted((u, _dump(d)) for u, d in live.items())], ensure_ascii=False, default=str)
+    text = json.dumps([[i.key for i in items], sorted((u, _dump(d)) for u, d in live.items())], ensure_ascii=False, default=str)
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:20]
 
 
-__all__ = ["Changes", "answer", "FOLDER", "fold", "kept_rows", "read_folder", "whole_steps", "steps_between", "take_back", "merge_words", "overlap", "matches",
+__all__ = ["Changes", "answer", "serve", "ROUTE", "FOLDER", "fold", "kept_rows", "read_folder", "whole_steps", "steps_between", "take_back", "merge_words", "overlap", "matches",
            "public_line", "public_step", "shown", "undoable"]

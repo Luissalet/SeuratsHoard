@@ -6,22 +6,22 @@
 // Adding a kind of thing: loaders[kind] reads its file into the block (pixels, points, samples), compare.js or a reader
 // says what changed, and painters[kind] draws it: {views: [[id, word]], paint(ctx) → {go(change), key(event), stop()}}.
 
-import { asView, both, compare, merge, num, plain, showValue, words } from './compare.js';
+import { asView, both, compare, merge, num, plain, showValue, whatIs, words } from './compare.js';
 import { kit, paint, parse, previewOf, styled } from './gestures.js';
 
 const { el, icon, lang, reduced, shade, windowed } = kit;
 
 const TEXT = {
-  es: { before: 'Antes', after: 'Después', together: 'Juntos', sides: 'Lado a lado', curtain: 'Cortina', blink: 'Parpadeo', difference: 'Diferencia', of: (a, b) => `${a} de ${b}`, next: 'Siguiente cambio', previous: 'Cambio anterior',
+  es: { before: 'Antes', after: 'Después', together: 'Juntos', sides: 'Lado a lado', page: 'Una página', one: 'Uno a uno', text: 'Solo el texto', curtain: 'Cortina', blink: 'Parpadeo', difference: 'Diferencia', distance: 'Distancia', of: (a, b) => `${a} de ${b}`, next: 'Siguiente cambio', previous: 'Cambio anterior',
     all: 'Ver todo', only: 'Solo los cambios', loading: 'Comparando', down: 'pasa más abajo', up: 'pasa más arriba', above: 'estaba más arriba', below: 'estaba más abajo', was: (n) => `estaba en la fila ${n}`, field: 'Dato', keep: 'Conservar', discard: 'Descartar',
-    keepAll: 'Conservar todo', discardAll: 'Descartar todo', staying: (a, b) => `Se conservan ${a} de ${b}`, lost: 'Esa versión ya no está guardada', gone: 'Ya no existe', failed: 'No se pudo abrir', empty: 'vacío', change: 'Cambio', compare: 'Comparar',
-    close: 'Cerrar', split: 'Aquí se parte', joined: 'Aquí se unía', dont: 'No sé comparar esto por dentro. Estas son las dos.', none: 'No había nada', now: 'Ya no está',
-    same: { paragraph: (n) => (n === 1 ? '1 párrafo igual' : `${n} párrafos iguales`), row: (n) => (n === 1 ? '1 fila igual' : `${n} filas iguales`), line: (n) => (n === 1 ? '1 línea igual' : `${n} líneas iguales`) } },
-  en: { before: 'Before', after: 'After', together: 'Together', sides: 'Side by side', curtain: 'Curtain', blink: 'Blink', difference: 'Difference', of: (a, b) => `${a} of ${b}`, next: 'Next change', previous: 'Previous change',
+    keepAll: 'Conservar todo', discardAll: 'Descartar todo', apply: 'Conservar lo elegido', staying: (a, b) => `Se conservan ${a} de ${b}`, lost: 'Esa versión ya no está guardada', gone: 'Ya no existe', failed: 'No se pudo abrir', empty: 'vacío', change: 'Cambio', compare: 'Comparar',
+    close: 'Cerrar', split: 'Aquí se parte', joined: 'Aquí se unía', dont: 'No sé comparar esto por dentro. Estas son las dos.', partial: 'Solo está comparado el principio.', none: 'No había nada', now: 'Ya no está', unkept: 'El fichero de entonces no se guardó',
+    same: { paragraph: (n) => (n === 1 ? '1 párrafo igual' : `${n} párrafos iguales`), row: (n) => (n === 1 ? '1 fila igual' : `${n} filas iguales`), line: (n) => (n === 1 ? '1 línea igual' : `${n} líneas iguales`), page: (n) => (n === 1 ? '1 página igual' : `${n} páginas iguales`) } },
+  en: { before: 'Before', after: 'After', together: 'Together', sides: 'Side by side', page: 'One page', one: 'One by one', text: 'Text only', curtain: 'Curtain', blink: 'Blink', difference: 'Difference', distance: 'Distance', of: (a, b) => `${a} of ${b}`, next: 'Next change', previous: 'Previous change',
     all: 'Show all', only: 'Changes only', loading: 'Comparing', down: 'moves further down', up: 'moves further up', above: 'was further up', below: 'was further down', was: (n) => `was in row ${n}`, field: 'Field', keep: 'Keep', discard: 'Discard',
-    keepAll: 'Keep all', discardAll: 'Discard all', staying: (a, b) => `Keeping ${a} of ${b}`, lost: 'That version is no longer kept', gone: 'It no longer exists', failed: 'It could not be opened', empty: 'empty', change: 'Change', compare: 'Compare',
-    close: 'Close', split: 'Split here', joined: 'Joined here', dont: 'I cannot compare the inside of this. These are the two.', none: 'There was nothing', now: 'It is not there any more',
-    same: { paragraph: (n) => (n === 1 ? '1 paragraph the same' : `${n} paragraphs the same`), row: (n) => (n === 1 ? '1 row the same' : `${n} rows the same`), line: (n) => (n === 1 ? '1 line the same' : `${n} lines the same`) } },
+    keepAll: 'Keep all', discardAll: 'Discard all', apply: 'Keep what I chose', staying: (a, b) => `Keeping ${a} of ${b}`, lost: 'That version is no longer kept', gone: 'It no longer exists', failed: 'It could not be opened', empty: 'empty', change: 'Change', compare: 'Compare',
+    close: 'Close', split: 'Split here', joined: 'Joined here', dont: 'I cannot compare the inside of this. These are the two.', partial: 'Only the beginning is compared.', none: 'There was nothing', now: 'It is not there any more', unkept: 'Its file from back then was not kept',
+    same: { paragraph: (n) => (n === 1 ? '1 paragraph the same' : `${n} paragraphs the same`), row: (n) => (n === 1 ? '1 row the same' : `${n} rows the same`), line: (n) => (n === 1 ? '1 line the same' : `${n} lines the same`), page: (n) => (n === 1 ? '1 page the same' : `${n} pages the same`) } },
 };
 const PART = { text: ['Texto', 'Text'], code: ['Código', 'Code'], table: ['Tabla', 'Table'], image: ['Imagen', 'Picture'], gallery: ['Imágenes', 'Pictures'], audio: ['Audio', 'Audio'], video: ['Vídeo', 'Video'], mesh: ['Pieza', 'Model'], document: ['Documento', 'Document'],
   facts: ['Datos', 'Facts'], colors: ['Colores', 'Colours'], json: ['Datos', 'Data'] };
@@ -34,15 +34,17 @@ sheet.replaceSync(`
 .cb{display:flex;align-items:center;gap:8px;padding:8px 12px;min-height:44px;flex:none;border-bottom:1px solid var(--hoard-linea);flex-wrap:wrap}
 .cb .res{flex:1 1 220px;min-width:0;font-weight:500;line-height:19px}.cb .h-seg{flex:none}
 .cu{flex:1;min-height:0;position:relative}
+:host([data-alto]) .cu{display:flex;flex-direction:column}:host([data-alto]) .cu>*{flex:none}:host([data-alto]) .cu>.escena{flex:1 1 0;min-height:min-content}
 :host([data-alto]) .cu{overflow:auto;scrollbar-width:thin;scrollbar-color:var(--hoard-tecla-alta) transparent;overscroll-behavior:contain}
 .pi{display:flex;align-items:center;gap:6px;min-height:40px;padding:4px 8px;flex:none;border-top:1px solid var(--hoard-linea);background:var(--hoard-alza);position:sticky;bottom:0;z-index:3}
 .pi .que{flex:1;min-width:0;padding-left:6px;color:var(--hoard-tinta-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.pi .cuantos{color:var(--hoard-tinta-3);white-space:nowrap;min-width:46px;text-align:center}
 ins{text-decoration:none;color:inherit;background:var(--hoard-acento-velo);box-shadow:0 1px 0 var(--hoard-acento-bajo);box-decoration-break:clone;-webkit-box-decoration-break:clone;border-radius:1px}
 del{color:var(--hoard-quitado);text-decoration:line-through;text-decoration-thickness:1px}
+del+ins{margin-left:3px}
 [data-c]{cursor:pointer;scroll-margin:96px}
 .aqui{outline:2px solid var(--hoard-acento);outline-offset:2px;border-radius:2px}
 .tx .aqui,.dos .aqui{outline:none;background:var(--hoard-elegido);box-decoration-break:clone;-webkit-box-decoration-break:clone}.aqui ins{background:color-mix(in srgb,var(--hoard-acento) 34%,transparent)}.aqui del{background:var(--hoard-peligro-velo)}
-.tb .aqui{outline-offset:-2px}.tb td.aqui:is(.entra,.fuera){outline:none}.cd .aqui{outline-offset:0}
+.tb .aqui,.dice.aqui{outline-offset:-2px}.tb td.aqui:is(.entra,.fuera){outline:none}.cd .aqui{outline-offset:0}
 .no ins,ins.no{background:none;box-shadow:none;color:var(--hoard-tinta-3);text-decoration:line-through}.no del,del.no{color:inherit;text-decoration:none}
 .tx{max-width:700px;margin:0 auto;padding:22px 24px 40px;font:400 15.5px/26px var(--hoard-serif);text-wrap:pretty}.tx.pl{font:400 14px/22px var(--hoard-sans)}
 .tx p,.dos>div{margin:0 0 14px;white-space:pre-wrap;overflow-wrap:break-word;content-visibility:auto;contain-intrinsic-size:auto 78px}
@@ -95,7 +97,7 @@ export function versionOf(address) {
 async function read(value) {
   if (typeof value !== 'string' || !/^hoard:\/\//i.test(value.trim())) return value;
   const { uri, revision, at } = versionOf(value); if (!parse(uri)) throw new Error(t('failed'));
-  const data = await previewOf(uri, { revision, at });
+  const data = await previewOf(uri, { revision, at, full: true });
   if ((revision && String(data.revision || '') !== revision && !data.asked) || (at && !data.asked)) throw new Error(t('lost'));      // an app that does not keep versions answers with today's
   return data;
 }
@@ -103,15 +105,26 @@ async function read(value) {
 /** kind → async (block) => the block with its file read. A file that cannot be read leaves the block as it came. */
 export const loaders = {
   async image(block) {
-    if (block.pixels || !block.src) return block; const img = new Image(); img.decoding = 'async'; img.src = block.src; await img.decode();
-    const [w, h] = [img.naturalWidth || block.width || 1024, img.naturalHeight || block.height || 1024]; const k = Math.min(1, 1100 / Math.max(w, h)); const canvas = document.createElement('canvas'); canvas.width = Math.max(1, Math.round(w * k)); canvas.height = Math.max(1, Math.round(h * k));
+    if (block.pixels || !block.src || block.lost) return block; const img = new Image(); img.decoding = 'async'; img.src = block.src; await img.decode();
+    const [w, h] = [img.naturalWidth || block.width || 1024, img.naturalHeight || block.height || 1024]; const k = Math.min(1, (block.side || 1100) / Math.max(w, h)); const canvas = document.createElement('canvas'); canvas.width = Math.max(1, Math.round(w * k)); canvas.height = Math.max(1, Math.round(h * k));
     const pen = canvas.getContext('2d', { willReadFrequently: true }); pen.drawImage(img, 0, 0, canvas.width, canvas.height); const got = pen.getImageData(0, 0, canvas.width, canvas.height); return { ...block, pixels: { width: got.width, height: got.height, data: got.data, full: [w, h] } };
   },
 };
-async function withFiles(view, other) {
-  const kinds = new Set((other.blocks || []).map((b) => b.as));
-  return { ...view, blocks: await Promise.all((view.blocks || []).map((b) => (loaders[b.as] && kinds.has(b.as) ? loaders[b.as](b).catch(() => b) : b))) };
+/** kind → async (x, y) => y with what comes of measuring one against the other (`against`), when both were read. */
+export const pairers = {};
+/** kind → (x, y) => null or a paint(ctx) for the two as they are, while a measuring that takes seconds goes on. */
+export const peeks = {};
+/** Kinds whose reading and painting live in their own file, loaded the first time one is compared. */
+const APART = { mesh: 'compare-solid.js', gallery: 'compare-slides.js', audio: 'compare-wave.js', document: 'compare-pages.js', video: 'compare-film.js' };
+async function withFiles(X, Y, peek) {
+  const kinds = new Set((X.blocks || []).map((b) => b.as).filter((as) => (Y.blocks || []).some((b) => b.as === as || (GROUP.has(as) && GROUP.has(b.as)))));
+  if ([...X.blocks || [], ...Y.blocks || []].some((b) => b.as === 'gallery') && kinds.has('image')) kinds.add('gallery'); if (kinds.has('gallery')) kinds.add('image');
+  await Promise.all([...kinds].filter((as) => APART[as] && !painters[as]).map((as) => import(new URL(APART[as], import.meta.url).href).then((m) => m.install?.({ loaders, pairers, peeks, painters, sheets, foldRuns }), () => {})));
+  const [P, Q] = await Promise.all([X, Y].map(async (view) => ({ ...view, blocks: await Promise.all((view.blocks || []).map((b) => (loaders[b.as] && kinds.has(b.as) ? loaders[b.as](b).catch(() => b) : b))) })));
+  for (const as of kinds) if (pairers[as]) { const mine = P.blocks.filter((b) => b.as === as); let n = 0; for (let j = 0; j < Q.blocks.length; j += 1) if (Q.blocks[j].as === as && mine[n]) { const x = mine[n]; n += 1; const first = peeks[as]?.(x, Q.blocks[j]); if (first) peek(first); Q.blocks[j] = await pairers[as](x, Q.blocks[j]).catch(() => Q.blocks[j]); } }
+  return [P, Q];
 }
+const GROUP = new Set(['image', 'gallery']);
 
 // ------------------------------------------------------------------------------------------------------------ painters: text and code
 
@@ -265,7 +278,7 @@ painters.image = {
     const { x, y, view } = ctx; const px = ctx.part.plan.pixels; const [wa, ha] = px ? px.sizes[0] : [x.width || 4, x.height || 3]; const [wb, hb] = px ? px.sizes[1] : [y.width || wa, y.height || ha]; const same = !px || !px.shape; const W = same ? wb : Math.max(wa, wb); const H = same ? hb : Math.max(ha, hb);
     const box = el('div.im', { style: `--alto:${Math.round((H / W) * Math.max(300, ctx.host.clientWidth))}px` }); ctx.box.append(box); const twin = view === 'sides';
     const layer = (block, w, h, kind = '') => { const img = el('img', { src: block.src, alt: block.alt || '', draggable: false }); if (!same) img.style.cssText = `inset:auto;left:0;top:0;width:${(w / W) * 100}%;height:${(h / H) * 100}%`; const lz = el('div.lz' + kind, null, img); return { node: el('div.capa', null, lz), lz }; };
-    const under = layer(x, wa, ha); const over = layer(y, wb, hb, view === 'difference' ? '.gris' : ''); const cam = { k: 1, x: 0, y: 0 }; let zone = null; let curtain = 0.5; let timer = 0; let showing = true;
+    const under = layer(x, wa, ha); const over = layer(y, wb, hb, view === 'difference' ? '.gris' : ''); const cam = { k: 1, x: 0, y: 0 }; let zone = null; const main = px && px.regions && px.regions[0]; let curtain = main ? Math.max(0.1, Math.min(0.9, (main.box[0] + main.box[2]) / 2)) : 0.5; let timer = 0; let showing = true;
     const names = [el('span.et', { style: 'left:10px' }, ctx.names[0]), el('span.et', { style: 'right:10px' }, ctx.names[1])]; const hand = el('button.mano', { type: 'button', role: 'slider', 'aria-label': t('curtain'), 'aria-valuemin': '0', 'aria-valuemax': '100' });
     if (view === 'difference') {
       box.append(over.node); if (px) { const canvas = el('canvas'); [canvas.width, canvas.height] = px.size; const pen = canvas.getContext('2d'); const picture = pen.createImageData(...px.size); px.map.forEach((v, i) => { if (v) picture.data.set([236, Math.max(60, 190 - v * 0.5), 60, Math.min(235, 60 + v)], i * 4); }); pen.putImageData(picture, 0, 0); over.lz.append(canvas); }
@@ -309,7 +322,7 @@ painters.image = {
 const pair = {
   views: [],
   paint(ctx) {
-    const stops = []; const side = (block, view, name, said) => { if (!block) return el('div', null, el('div.cl', null, name), el('div.nada', null, said)); const hold = el('div', { style: 'position:absolute;inset:0' }); stops.push(paint(hold, { ...view, blocks: [block] }, { block: 0 })); return el('div', null, el('div.cl', null, name), el('div.ver', null, hold)); };
+    const stops = []; const side = (block, view, name, said) => { if (!block || block.lost) return el('div', null, el('div.cl', null, name), el('div.nada', null, block ? t('unkept') : said)); const hold = el('div', { style: 'position:absolute;inset:0' }); stops.push(paint(hold, { ...view, blocks: [block] }, { block: 0 })); return el('div', null, el('div.cl', null, name), el('div.ver', null, hold)); };
     if (ctx.part.unknown) ctx.box.append(el('div.dice', null, t('dont'))); ctx.box.append(el('div.par', null, side(ctx.x, ctx.X, ctx.names[0], t('none')), side(ctx.y, ctx.Y, ctx.names[1], t('now')))); return { stop: () => stops.forEach((f) => f()) };
   },
 };
@@ -330,28 +343,31 @@ export class CompareView {
   tell(name, detail) { this.host.dispatchEvent(new CustomEvent(name, { bubbles: true, composed: true, detail })); }
 
   async show(before, after) {
-    const turn = ++this.turn; await styled; if (turn !== this.turn) return; const { host } = this;
+    const turn = ++this.turn; await styled; if (turn !== this.turn) return; const { host } = this; this.inside?.stop?.(); this.inside = null;
     if (!this.raiz) { this.raiz = shade(host); host.shadowRoot.adoptedStyleSheets = [...host.shadowRoot.adoptedStyleSheets, ...sheets]; this.raiz.style.display = 'block'; this.raiz.style.height = '100%'; }
     host.toggleAttribute('data-alto', Boolean(host.style.height || host.style.flex || host.hasAttribute('fill')));
-    this.bar = el('div.cb', { hidden: true }); this.body = el('div.cu', null, el('div.espera', null, el('span.h-carga', null, t('loading')))); this.foot = el('div.pi', { hidden: true }); this.box = el('div.cmp', { tabindex: '-1' }, this.bar, this.body, this.foot); this.raiz.replaceChildren(this.box);
+    this.bar = el('div.cb', { hidden: true }); this.body = el('div.cu', null, el('div.escena', null, el('div.espera', null, el('span.h-carga', null, t('loading'))))); this.foot = el('div.pi', { hidden: true }); this.box = el('div.cmp', { tabindex: '-1' }, this.bar, this.body, this.foot); this.raiz.replaceChildren(this.box);
     const measure = () => { const small = host.clientWidth < 620; if (small === this.small) return; this.small = small; this.box.classList.toggle('es', small); if (this.result) { const { at } = this; this.draw(); this.at = at; this.point(false); this.feet(); } }; this.small = undefined; this.result = null; measure(); this.size?.disconnect(); this.size = new ResizeObserver(measure); this.size.observe(host);
     try {
       const got = await Promise.all([before, after].map(read)); if (turn !== this.turn) return;
-      const [X, Y] = await Promise.all([withFiles(asView(got[0], got[1]), asView(got[1], got[0])), withFiles(asView(got[1], got[0]), asView(got[0], got[1]))]); if (turn !== this.turn) return;
+      const dress = () => { if (sheets.some((x) => !host.shadowRoot.adoptedStyleSheets.includes(x))) host.shadowRoot.adoptedStyleSheets = [...new Set([...host.shadowRoot.adoptedStyleSheets, ...sheets])]; };
+      const peek = (paint) => { if (turn !== this.turn) return; dress(); this.inside?.stop?.(); const place = el('div.escena'); this.body.replaceChildren(place); this.inside = paint({ box: place, names: this.names, small: this.small, host }) || null; };
+      const [X, Y] = await withFiles(asView(got[0], got[1]), asView(got[1], got[0]), peek); if (turn !== this.turn) return; dress();
       this.given = got; this.X = X; this.Y = Y; this.result = compare(X, Y); this.off = new Set(); this.at = -1; this.part = Math.max(0, this.result.parts.findIndex((p) => !p.same)); this.draw(); this.tell('hoard-compare', { result: plain(this.result) });
-    } catch (error) { if (turn !== this.turn) return; this.result = null; const said = error && error.status === 404 ? t('gone') : (error && error.message) || t('failed'); this.body.replaceChildren(el('div.vacio', { role: 'alert' }, said)); this.tell('hoard-compare', { result: null, error: said }); }
+    } catch (error) { if (turn !== this.turn) return; this.result = null; this.inside?.stop?.(); this.inside = null; const said = error && error.status === 404 ? t('gone') : (error && error.message) || t('failed'); this.body.replaceChildren(el('div.vacio', { role: 'alert' }, said)); this.tell('hoard-compare', { result: null, error: said }); }
   }
 
   draw() {
     const { result } = this; const part = result.parts[this.part]; const l = lang(); this.inside?.stop?.(); this.inside = null; const painter = (part && part.a >= 0 && part.b >= 0 && !part.unknown && painters[part.as]) || pair;
-    const views = painter.views; const wanted = this.view || this.host.getAttribute('view') || ''; const view = (views.find((v) => v[0] === wanted) || views[0] || [''])[0];
+    const views = this.small && painter.small ? painter.views.filter((v) => painter.small.includes(v[0])) : painter.views; const wanted = this.view || this.host.getAttribute('view') || ''; const view = (views.find((v) => v[0] === wanted) || views[0] || [''])[0];
     const seg = (items, on, pick) => el('div.h-seg', { role: 'group' }, items.map(([id, text]) => el('button', { type: 'button', 'aria-pressed': String(id === on), onclick: () => pick(id) }, text))); const again = () => { const { at } = this; this.draw(); this.at = at; this.point(true); this.feet(); };
-    this.bar.hidden = this.bare; const long = part && !part.same && painter !== pair && ['text', 'code', 'table'].includes(part.as);
+    this.bar.hidden = this.bare; const long = part && !part.same && painter !== pair && ['text', 'code', 'table', 'document'].includes(part.as);
     this.bar.replaceChildren(...[el('div.res', { role: 'status' }, both(result.summary, l)), result.parts.length > 1 ? seg(result.parts.map((p, i) => [i, PART[p.as][l === 'es' ? 0 : 1]]), this.part, (i) => { this.part = i; this.at = -1; this.draw(); }) : null,
       views.length > 1 ? seg(views.map(([id, name]) => [id, t(name)]), view, (id) => { this.view = id; again(); }) : null, long ? el('button.h-btn.h-btn-0', { type: 'button', onclick: () => { this.all = !this.all; again(); } }, this.all ? t('only') : t('all')) : null].filter(Boolean));
     this.body.replaceChildren(); if (!part) { this.body.append(el('div.vacio', null, both(result.summary, l))); this.feet(); return; }
     const title = result.changes.find((c) => c.how === 'title'); if (title) this.body.append(mark(title, el('div.dice', null, `${both(title.label, l)}: `, ...bits(title.parts))));
-    this.inside = painter.paint({ box: this.body, part, x: part.a < 0 ? null : this.X.blocks[part.a], y: part.b < 0 ? null : this.Y.blocks[part.b], X: this.X, Y: this.Y, view, names: this.names, all: this.all, small: this.small, literary: /^(writer|babel|scheherazade)$/.test((parse(this.Y.uri || this.X.uri || '') || {}).app || ''),
+    if (part.partial) this.body.append(el('div.dice', null, t('partial')));
+    const place = el('div.escena'); this.body.append(place); this.inside = painter.paint({ box: place, part, x: part.a < 0 ? null : this.X.blocks[part.a], y: part.b < 0 ? null : this.Y.blocks[part.b], X: this.X, Y: this.Y, view, names: this.names, all: this.all, small: this.small, literary: /^(writer|babel|scheherazade)$/.test((parse(this.Y.uri || this.X.uri || '') || {}).app || ''),
       changes: result.changes.filter((c) => c.part === this.part), host: this.host, go: (id) => this.go(id, { scroll: false }) }) || {};
     for (const id of this.off) this.dim(id); this.feet();
     this.body.onclick = (e) => { const path = e.composedPath(); const node = path.find((n) => n instanceof HTMLElement && n.dataset.c); if (node && !path.some((n) => n instanceof HTMLButtonElement)) this.go(node.dataset.c, { scroll: false }); };
@@ -359,10 +375,10 @@ export class CompareView {
 
   /** The bar at the foot: which change is in front, the way to the others, and what stays. */
   feet() {
-    const list = this.result.changes; this.foot.hidden = !list.length || (this.bare && !this.choosing); if (!list.length) return; const c = list[this.at]; const l = lang(); const on = c && !this.off.has(c.id);
+    const list = this.result.changes; this.foot.hidden = !list.length || (this.bare && !this.choosing); if (!list.length) return; const c = list[this.at]; const l = lang(); const told = c ? [both(c.label, l), both(whatIs(c), l)].filter(Boolean).join(': ') : ''; const on = c && !this.off.has(c.id);
     const step = (dir, label, ic) => el('button.h-btn.h-btn-0.h-btn-i', { type: 'button', 'aria-label': label, title: `${label} (${dir > 0 ? 'J' : 'K'})`, onclick: () => this.step(dir) }, icon(ic));
     const act = (word, key, run, pressed) => el('button.h-btn.h-btn-s' + (c ? '' : '.h-btn-0'), { type: 'button', ...(c ? { 'aria-pressed': String(pressed) } : {}), onclick: run }, word, key && !this.small ? el('kbd.h-tecl', null, key) : null);
-    this.foot.replaceChildren(...[step(-1, t('previous'), 'previous'), el('span.cuantos', null, c ? t('of', this.at + 1, list.length) : String(list.length)), step(1, t('next'), 'next'), el('span.que', { 'aria-live': 'polite', title: c ? both(c.label, l) : null }, c ? both(c.label, l) : this.choosing ? t('staying', list.length - this.off.size, list.length) : ''),
+    this.foot.replaceChildren(...[step(-1, t('previous'), 'previous'), el('span.cuantos', null, c ? t('of', this.at + 1, list.length) : String(list.length)), step(1, t('next'), 'next'), el('span.que', { 'aria-live': 'polite', title: c ? told : null }, c ? told : this.choosing ? t('staying', list.length - this.off.size, list.length) : ''),
       ...(!this.choosing ? [] : c ? [act(t('keep'), 'A', () => this.keep([c.id]), on), act(t('discard'), 'X', () => this.discard([c.id]), !on)] : [act(t('keepAll'), '', () => this.keep('all')), act(t('discardAll'), '', () => this.discard('all'))])]);
   }
 
@@ -398,10 +414,13 @@ export class CompareView {
   }
 }
 
-/** The comparison in a window over the page, like the look of Space. */
-export function openWindow(before, after, { title = '', choose = false, onChoose = null, labels = null, from = null, view = '' } = {}) {
-  const box = windowed('h-vistazo', title || t('compare'), {}); const node = document.createElement('hoard-compare'); node.style.height = '100%'; if (choose) node.setAttribute('choose', ''); if (view) node.setAttribute('view', view); if (labels) { node.setAttribute('before-label', labels[0]); node.setAttribute('after-label', labels[1]); }
-  if (onChoose) node.addEventListener('hoard-compare-choose', (e) => onChoose(e.detail)); node.data = { before, after };
-  box.panel.replaceChildren(el('div.cab', null, el('b.corta', null, title || t('compare')), el('span.crece'), el('button.h-btn.h-btn-0.h-btn-i', { type: 'button', 'aria-label': t('close'), title: 'Esc', onclick: () => box.close() }, icon('x'))), el('div', { style: 'flex:1;min-height:0' }, node)); box.panel.style.display = 'flex'; box.panel.style.flexDirection = 'column'; box.panel.focus({ preventScroll: true });
-  box.key = (e) => { if (!e.composedPath().includes(node)) node.key(e); }; box.after = () => { if (from && from.isConnected && from.focus) from.focus({ preventScroll: true }); }; return { close: box.close, element: node };
+/** The comparison in a window over the page, like the look of Space. With `apply(merged, {kept, discarded})` a button hands over the mix of what was chosen and the window closes. */
+export function openWindow(before, after, { title = '', choose = false, onChoose = null, apply = null, applyLabel = '', labels = null, from = null, view = '' } = {}) {
+  const box = windowed('h-vistazo', title || t('compare'), {}); const node = document.createElement('hoard-compare'); node.style.height = '100%'; if (choose || apply) node.setAttribute('choose', ''); if (view) node.setAttribute('view', view); if (labels) { node.setAttribute('before-label', labels[0]); node.setAttribute('after-label', labels[1]); }
+  let chosen = null; const take = () => { if (!node.result) return; const every = node.result.changes.map((c) => c.id); const detail = chosen || { kept: every, discarded: [] }; if (!detail.kept.length) return; const { merged } = node; box.close(); apply(merged, detail); };
+  const hand = apply ? el('button.h-btn.h-btn-1', { type: 'button', disabled: true, title: 'Ctrl Enter', onclick: take }, applyLabel || t('apply')) : '';
+  if (apply) node.addEventListener('hoard-compare', () => { hand.disabled = !node.result || node.result.same; });
+  node.addEventListener('hoard-compare-choose', (e) => { chosen = e.detail; if (apply) hand.disabled = !chosen.kept.length; onChoose?.(e.detail); }); node.data = { before, after };
+  box.panel.replaceChildren(el('div.cab', null, el('b.corta', null, title || t('compare')), el('span.crece'), hand, el('button.h-btn.h-btn-0.h-btn-i', { type: 'button', 'aria-label': t('close'), title: 'Esc', onclick: () => box.close() }, icon('x'))), el('div', { style: 'flex:1;min-height:0' }, node)); box.panel.style.display = 'flex'; box.panel.style.flexDirection = 'column'; box.panel.focus({ preventScroll: true });
+  box.key = (e) => { if (apply && e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); take(); } else if (!e.composedPath().includes(node)) node.key(e); }; box.after = () => { if (from && from.isConnected && from.focus) from.focus({ preventScroll: true }); }; return { close: box.close, element: node };
 }

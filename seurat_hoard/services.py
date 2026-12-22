@@ -30,14 +30,19 @@ class Services:
         self.store = Store(config.data_dir)
         self.llm = ModelClient(self.settings, link_factory=link_factory)
         self.generator = Generator(self)
+        from . import family_proposals
+        self.zones = family_proposals.Zones(config.data_dir)
+        self.proposals = family_proposals.build(self)
         self.started = time.time()
 
     def start(self) -> None:
+        self.zones.prune()
         if self.config.background:
             self.generator.start()
 
     def stop(self) -> None:
         self.generator.stop()
+        self.proposals.close()
 
     # ------------------------------------------------------------------ models
     def create_model(self, name: str = "", size: Optional[Iterable[int]] = None, palette: Optional[list[str]] = None) -> VoxelModel:

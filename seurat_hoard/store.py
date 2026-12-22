@@ -3,12 +3,14 @@
 
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import json
 import re
 import threading
 import time
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Iterator, Optional
 
 from .errors import SeuratError
 from .hoard_link.atomic import read_json, write_bytes_atomic, write_json_atomic
@@ -19,6 +21,7 @@ from .voxels import VoxelModel
 KEEP_VERSIONS = 40
 EDITOR_RUN_S = 300           # editor autosaves closer than this share one version
 ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+_rehearsal: contextvars.ContextVar[Optional[dict[str, Any]]] = contextvars.ContextVar("seurat_rehearsal", default=None)
 REF_EXT = {"PNG": "png", "JPEG": "jpg", "GIF": "gif", "WEBP": "webp", "BMP": "bmp"}
 
 
@@ -41,6 +44,22 @@ class Store:
     def _mdir(self, model_id: str) -> Path:
         return self.models_dir / _check_id(model_id, "model")
 
+    @contextlib.contextmanager
+    def rehearsal(self) -> Iterator["Store"]:
+        """Inside, models are written to memory only and read back from there; nothing reaches the disk and only the caller sees
+        it. How a proposal tries a change (:mod:`seurat_hoard.family_proposals`)."""
+        token = _rehearsal.set({})
+        try:
+            yield self
+        finally:
+            _rehearsal.reset(token)
+
+    def _stored(self, model_id: str) -> Any:
+        tried = _rehearsal.get()
+        if tried is not None and model_id in tried:
+            return tried[model_id]
+        return read_json(self._mdir(model_id) / "model.json", default=None)
+
     def list_models(self) -> list[dict[str, Any]]:
         out = []
         for d in self.models_dir.iterdir():
@@ -51,17 +70,20 @@ class Store:
             out.append({"id": meta.get("id"), "name": meta.get("name"), "size": meta.get("size"), "count": len(vox),
                         "updated": meta.get("updated"), "created": meta.get("created"),
                         "versions": len(list((d / "versions").glob("*.json"))) if (d / "versions").exists() else 0,
-                        "source": {k: v for k, v in (meta.get("source") or {}).items() if k in ("kind", "mode", "references")}})
+                        "source": {k: v for k, v in (meta.get("source") or {}).items() if k in ("kind", "mode", "references", "figure")}})
         return sorted(out, key=lambda m: -(m.get("updated") or 0))
 
     def get(self, model_id: str) -> VoxelModel:
-        data = read_json(self._mdir(model_id) / "model.json", default=None)
+        data = self._stored(_check_id(model_id, "model"))
         if not isinstance(data, dict):
             raise SeuratError("not_found", f"No model {model_id!r}.", "model_list shows the ids.")
         return VoxelModel.from_dict(data)
 
     def exists(self, model_id: str) -> bool:
         try:
+            tried = _rehearsal.get()
+            if tried is not None and model_id in tried:
+                return tried[model_id] is not None
             return (self._mdir(model_id) / "model.json").exists()
         except SeuratError:
             return False
@@ -71,6 +93,11 @@ class Store:
 
     def save(self, model: VoxelModel, *, version_note: str = "") -> VoxelModel:
         """Write ``model``; the previous content becomes a version (the last ``KEEP_VERSIONS`` are kept)."""
+        tried = _rehearsal.get()
+        if tried is not None:
+            model.updated = time.time()
+            tried[_check_id(model.id, "model")] = json.loads(json.dumps(model.to_dict()))
+            return model
         with self._lock:
             d = self._mdir(model.id)
             d.mkdir(parents=True, exist_ok=True)
@@ -118,6 +145,12 @@ class Store:
 
     def delete(self, model_id: str) -> dict[str, Any]:
         import shutil
+        tried = _rehearsal.get()
+        if tried is not None:
+            if not self.exists(model_id):
+                raise SeuratError("not_found", f"No model {model_id!r}.")
+            tried[model_id] = None
+            return {"deleted": model_id, "kept_in": ""}
         d = self._mdir(model_id)
         if not d.exists():
             raise SeuratError("not_found", f"No model {model_id!r}.")

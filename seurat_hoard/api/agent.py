@@ -53,4 +53,5 @@ async def route_link_health(request: Request, call_next):
 
 router = APIRouter()
 router.include_router(agentkit.make_agent_router(tools_fn=_tools, call_fn=_call, token_fn=lambda request: services(request).token,
-                                        instructions=AGENT_INSTRUCTIONS, app_name="seurat"))
+                                        instructions=AGENT_INSTRUCTIONS, app_name="seurat",
+                                        proposals=lambda request: services(request).proposals))

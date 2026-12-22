@@ -79,6 +79,7 @@
         <button class="btn small add-color" id="btn-add-color" title="Añadir un color a la paleta">+ Color</button>
         <input type="color" id="color-input" class="color-input" tabindex="-1" aria-hidden="true">
       </div>
+      <hoard-proposal id="proposal" hidden></hoard-proposal>
       <hoard-related id="related" limit="6" hidden></hoard-related>
     </section>
 
@@ -330,6 +331,7 @@
   <div class="toasts" id="toasts" aria-live="polite"></div>
   <div class="dropveil" id="dropveil" hidden><div>Suelta para subir las imágenes<br><small>(.vox o .schem para importar un modelo)</small></div></div>
   <script type="module" src="/api/family/related.js"></script>
+  <script type="module" src="/api/family/proposals.js"></script>
   <script type="module" src="/app.js"></script>
 </body>
 </html>

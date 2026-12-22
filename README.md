@@ -34,7 +34,7 @@ Seurat's Hoard is a local app of the Hoard family (default port 5250). It has a 
 **Import and export**
 - Export `.vox` (MagicaVoxel, round trip), `.glb` (vertex colours, greedy meshing), binary `.stl` in millimetres (closed mesh, z up, setting `voxel_mm`), a PNG of a supported view or an isometric sprite strip from four sides.
 - In **Export**, use **PNG pose strip** for a quick sheet or **Pose sequence** to play up to 32 saved poses. Choose the cell size in voxels and the pixels per voxel. Each frame has a duration and an anchor measured from its lower left. **Update** checks the loop for changes in support. **Align** centres the lowest visible row of one pose on the baseline. Keep deliberate jumps as they are. Download the PNG sheet and the JSON with timings and positions. **Open JSON** renders the sequence again using the current saved models.
-- Import `.vox` files and Minecraft `.schem` schematics (WorldEdit).
+- Import `.vox` files and Minecraft `.schem` schematics (WorldEdit), or a 3D mesh (STL, OBJ, 3MF, GLB) with its colours, up to 192 voxels a side (`model_import_mesh`).
 
 **The operation language.** Axes: x right, y up, z towards the viewer; `c` is a palette index and `c: 0` erases. Operations: `voxel`, `voxels`, `box`, `line` (with `r`/`r_to`: a tapered capsule), `prism` (a polygon with thickness: wings, fins, ears), `sphere`/`ellipsoid`, `cylinder`, `layer` (pixel rows on the front, side or top plane), `inflate`, `paint` (recolour the surface seen from a side), `lathe`, `recolor`, `mirror`, `move`, `clear`. Details in `seurat_hoard/voxels.py`.
 
@@ -80,13 +80,17 @@ Below the saved model's editor, **Related across the family** queries central me
 The plugin manifest is `faustus-plugin.json`. The Faustus icon opens the shared copilot panel when available (`HOARD_COPILOT=0` disables it). The stdio MCP bridge (`mcp_server.py`) connects to the local app. `SEURAT_URL` sets its address and `SEURAT_TOKEN_FILE` points it to the app’s credential file (`mcp-token` in the data folder by default). `SEURAT_TOKEN` can supply the credential directly. Set `SEURAT_BRIDGE_AUTOSTART=0` to disable automatic startup by a direct bridge.
 
 HTTP integrations can check `GET /api/health`, discover tools and argument schemas with `GET /api/agent/tools`, and call them with `POST /api/agent/call` and the app’s Bearer credential. The app’s tools are grouped below.
-- Models: `model_list`, `model_create`, `model_get` (set `voxels=true` for the voxel list), `model_duplicate`, `model_rename`, `model_resize`, `model_delete`, `model_ops`, `model_program` (with `sprites`), `model_palette`, `model_export`, `model_import_vox` (also imports `.schem`), `model_versions`, `model_restore`.
+- Models: `model_list`, `model_create`, `model_get` (set `voxels=true` for the voxel list), `model_duplicate`, `model_rename`, `model_resize`, `model_delete`, `model_ops`, `model_program` (with `sprites`), `model_palette`, `model_export`, `model_import_mesh`, `model_import_vox` (also imports `.schem`), `model_versions`, `model_restore`.
 - Looking and comparing: `model_look` (returns a picture, also from the game overworld cameras and lit from any side), `model_sprite_match`, `model_sprite_calibrate`, `model_spin`.
 - References: `reference_add`, `reference_list`, `reference_look`, `reference_grid`, `reference_frames`, `reference_delete`.
 - Generation: `build_from_image`, `generate_start`, `generate_status`, `generate_list`, `generate_cancel`, `generate_round`, `sprite_parts_read`, `model_from_parts`, `model_parts_adjust`.
 - Status and settings: `status`, `settings_get`, `settings_set`.
 
 The direct HTTP routes include `POST /api/models/import` for `.vox` and `.schem` uploads, `GET /api/models/{model_id}/export/{fmt}` for exports, `GET /api/models/{model_id}/spin/{fmt}` for spins and `POST /api/models/{model_id}/calibrate` for camera calibration. Use `POST /api/build` for instant conversion, `POST /api/generate` and `GET /api/jobs/{job_id}` for generation, and `GET /api/references/{ref_id}/frames` for sprite frame details. The round routes `GET /api/jobs/{job_id}/rounds/{rnd}/model` and `POST /api/jobs/{job_id}/rounds/{rnd}/save` expose the preview and save actions.
+
+**Changes by agents.** What an agent changes in a model can wait as a proposal under the editor. Each operation, piece of a program, colour or name is a change of its own: keep some, discard others, undo one. An operation may carry `label` and `reason`, the words the person reads.
+
+**With the other apps.** A model goes out as GLB, STL, `.vox` or a picture, as a turning GIF or as a strip of its four sides. Pictures, 3D pieces and `.vox` files from other apps come in as models.
 
 **Skills.** The `skills` block of `faustus-plugin.json` selects procedures from the family library, including building voxel models from sprites. When copies are available under `skills/` in the app’s data folder, they appear in the agent instructions and as MCP prompts. Use `skills_list` and `skill_read` to find and read them. The shared catalogue can also offer `skills_library`, `skills_assign` and `skills_refresh`. `HOARD_SKILLS=0` disables the skills shelf.
 

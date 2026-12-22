@@ -11,12 +11,12 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 
-from . import APP_ID, SERVICE, __version__, family_related
+from . import APP_ID, SERVICE, __version__, family_materials, family_related
 from .api import ROUTERS
 from .api.agent import route_link_health
 from .config import Config
 from .errors import SeuratError
-from .hoard_link import family
+from .hoard_link import fam_proposals, family
 from .hoard_link.agentkit import format_issues, issues_of
 from .hoard_link.guard import install_guard
 from .hoard_link.service import health_router, install_error_handlers, install_pwa, install_spa
@@ -61,6 +61,8 @@ def create_app(config: Config | None = None, services: Services | None = None) -
     app.include_router(health_router(SERVICE, __version__, extra=lambda: _health(app)))
     for router in ROUTERS:
         app.include_router(router)
+    fam_proposals.install_fastapi(app, lambda: app.state.services.proposals)
+    family_materials.install(app)
     family_related.install(app)         # model addresses: "Related across the family" on the open model
     install_pwa(app, name="Seurat's Hoard", short_name="Seurat", theme="#16141c", background="#16141c", cache="seurats-hoard-assets",
                 lang="es", static_dir=STATIC_DIR, version=__version__)

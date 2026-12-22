@@ -68,7 +68,8 @@ class LookArgs(ModelId):
 
 class OpsArgs(ModelId):
     ops: list[dict[str, Any]] = Field(..., description="Operations, applied in order and all-or-nothing: " + ", ".join(sorted(OPS))
-                                      + ". See the app instructions or generate's prompt for the fields.")
+                                      + ". See the app instructions or generate's prompt for the fields. Each may carry label (a few words the person reads, such as «sombrero») "
+                                      "and reason; consecutive ones with one label are one change of a proposal.")
     note: str = Field("", max_length=200, description="What this change is (kept with the previous version).")
 
 
@@ -133,8 +134,17 @@ class RefDeleteArgs(RefId):
     confirm: bool = False
 
 
+class ImportMeshArgs(BaseModel):
+    path: str = Field(..., min_length=1, max_length=500, description="An STL, OBJ, 3MF, GLB or glTF (in one file) on this PC.")
+    name: str = Field("", max_length=120)
+    side: int = Field(48, ge=8, le=192, description="Voxels of the longest side.")
+    colors: int = Field(16, ge=2, le=64, description="Colours kept from its materials and textures.")
+    hollow: bool = Field(False, description="Only the shell; by default the inside is filled.")
+
+
 class BuildArgs(BaseModel):
-    reference_id: str = Field(..., description="Front view.")
+    reference_id: str = Field("", description="Front view: a reference (reference_add), or give path.")
+    path: str = Field("", max_length=500, description="Instead of reference_id: a picture file on this PC, kept as a reference.")
     mode: Literal["sprite", "inflate", "extrude", "hull"] = Field("sprite", description="sprite: the picture on front and back with a gentle rounded thickness and the 2D outline kept off the sides (sprite-to-voxel game mod look); inflate: puffed up; extrude: a slab; hull: front + side silhouettes.")
     side_id: str = Field("", description="hull: the side view (the model seen from its left).")
     top_id: str = Field("", description="hull: optional top view.")
@@ -453,7 +463,20 @@ def _ref_grid(svc: Services, a: RefGridArgs) -> dict[str, Any]:
     return {"reference_id": a.reference_id, **ix.to_dict()}
 
 
+def _import_mesh(svc: Services, a: ImportMeshArgs) -> dict[str, Any]:
+    from . import mesh
+    path = Path(a.path).expanduser()
+    if not path.is_file():
+        raise SeuratError("not_found", f"No file {a.path}.")
+    m = mesh.voxelize(mesh.read(path.read_bytes(), path.suffix), svc.store.new_id(), a.name or path.stem, side=a.side, colors=a.colors, hollow=a.hollow)
+    m.source = {**m.source, "file": path.name}
+    svc.store.save(m)
+    return {"id": m.id, "name": m.name, "size": m.size, "count": m.count, "colors": len(m.palette)}
+
+
 def _build(svc: Services, a: BuildArgs) -> dict[str, Any]:
+    if not a.reference_id:
+        a = a.model_copy(update={"reference_id": _ref_add(svc, RefAddArgs(path=a.path, name=a.name))["id"]})
     front = index_picture(svc.store.reference_bytes(a.reference_id), max_side=a.max_side, colors=a.colors)
     side = index_picture(svc.store.reference_bytes(a.side_id), max_side=a.max_side, colors=a.colors) if a.side_id else None
     top = index_picture(svc.store.reference_bytes(a.top_id), max_side=a.max_side, colors=a.colors) if a.top_id else None
@@ -556,6 +579,10 @@ TOOLS: list[Tool] = [
     Tool("model_import_vox", _d("Import a MagicaVoxel .vox or a Minecraft .schem (WorldEdit/Sponge schematic: blocks become their "
                                 "texture colours) from this PC as a new model.", synonyms="importar vox, importar schematic, minecraft"),
          ImportArgs, ann(draft_safe=True), _import),
+    Tool("model_import_mesh", _d("Turn a 3D mesh (STL, OBJ, 3MF, GLB, glTF) into a voxel model with its colours: vertex colours, materials and "
+                                 "textures become a small palette and the inside is filled.",
+                                 synonyms="malla a voxel, voxelizar, importar stl, importar glb, pieza 3D"),
+         ImportMeshArgs, ann(draft_safe=True), _import_mesh, timeout_s=180),
     Tool("reference_add", _d("Add a reference picture (path on this PC or base64) to turn into voxels; returns its id.",
                              synonyms="subir imagen, sprite, referencia"),
          RefAddArgs, ann(draft_safe=True), _ref_add),

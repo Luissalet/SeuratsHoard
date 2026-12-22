@@ -6,6 +6,10 @@ images). Connector preset: its own `faustus-plugin.json`.
 
 ## Can
 
+- Keep an agent's changes to a model as a proposal (`family_proposals.py`): zones of voxels that never overlap, one per operation or per
+  touching piece; keep, discard or undo each. A call that gives the model another size or makes a new one is kept whole.
+- Give models (GLB, STL, .vox, PNG, turning GIF, four-side strip) and references to the other apps, and take pictures, meshes and .vox
+  (`family_materials.py`, `mesh.py`: STL, OBJ, 3MF, GLB, glTF in one file; no compressed GLB).
 - Keep voxel models (up to 256 per side, one million voxels, 255-colour palette) with a version on every change
   (editor autosaves in a run share one version), duplicate, rename, resize, trash.
 - Edit with operations (`model_ops`, all-or-nothing): voxel, voxels, box, line (with `r`/`r_to` a tapered capsule),

@@ -9,6 +9,7 @@ def test_link_health_is_passive_on_canonical_and_slash_routes(tmp_path, monkeypa
     class TokenOnly:
         config = Config(data_dir=tmp_path)
         token = "synthetic-agent-token-for-testing"
+        proposals = None
 
         def start(self):
             pass

@@ -93,6 +93,18 @@ def ops(request: Request, model_id: str, body: OpsBody):
     return services(request).apply(model_id, body.ops, note=body.note)
 
 
+@router.get("/api/models/{model_id}/proposal")
+def model_proposal(request: Request, model_id: str):
+    """What an agent proposes for this model, with the voxels of each change, for the editor; ``null`` when nothing waits."""
+    from ..family_proposals import on_the_model
+    svc = services(request)
+    for row in svc.proposals.list(uri=model_uri(model_id), status=["ready", "open"], limit=5)["proposals"]:
+        if row["counts"]["pending"] or row["counts"]["stale"]:
+            whole = svc.proposals.get(row["id"])
+            return {"proposal": {k: v for k, v in whole.items() if k != "changes"}, "changes": on_the_model(svc, whole)}
+    return {"proposal": None, "changes": []}
+
+
 @router.post("/api/models/{model_id}/duplicate")
 def duplicate(request: Request, model_id: str):
     return services(request).duplicate(model_id).to_dict(voxels=False)

@@ -444,26 +444,7 @@ document.addEventListener('hoard-proposal-applied', () => {
 });
 
 const related = $('related');
-const familyLinks = enhance(document.body, { describe: false });
-related.addEventListener('hoard-related-open', (event) => {
-  event.preventDefault();
-  const link = Array.from(related.shadowRoot.querySelectorAll('a[data-uri]'))
-    .find((a) => a.dataset.uri === event.detail.item.uri);
-  if (link) {
-    link.dataset.hoardUri = event.detail.item.uri;
-    if (event.detail.item.locator) link.dataset.hoardLocator = event.detail.item.locator;
-    else delete link.dataset.hoardLocator;
-    familyLinks.open(link).catch(fail);
-  }
-});
-for (const type of ['click', 'auxclick']) related.addEventListener(type, (event) => {
-  if (!event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey && event.button !== 1) return;
-  const link = event.composedPath().find((node) => node.dataset?.uri);
-  if (!link) return;
-  event.preventDefault();
-  link.dataset.hoardUri = link.dataset.uri;
-  familyLinks.open(link, { tab: event.ctrlKey || event.metaKey || event.button === 1 }).catch(fail);
-}, { capture: true });
+enhance(document.body, { describe: false });
 
 async function createModel(name, size) {
   const m = await api('/api/models', { method: 'POST', body: { name, size } });

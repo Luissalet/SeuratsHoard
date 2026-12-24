@@ -325,6 +325,10 @@ function setRoute(id) {
 
 function drawRelated(m) {
   const box = $('related');
+  const proposal = $('proposal');
+  proposal.lang = document.documentElement.lang;
+  proposal.hidden = !m;
+  if (m) proposal.setAttribute('uri', m.uri); else proposal.removeAttribute('uri');
   box.hidden = !m;
   if (!m) {
     box.removeAttribute('uri');
@@ -436,6 +440,11 @@ async function openModel(id, { keepCamera = false, quiet = false, keepAddress = 
 }
 
 const related = $('related');
+// a change of an agent was kept or undone: show the model as it is now
+document.addEventListener('hoard-proposal-applied', () => {
+  if (state.model && !state.model.preview) flushSave().then(() => openModel(state.model.id, { keepCamera: true, keepAddress: true })).then(refreshModels).catch(fail);
+});
+
 const familyLinks = enhance(document.body, { describe: false });
 related.addEventListener('hoard-related-open', (event) => {
   event.preventDefault();

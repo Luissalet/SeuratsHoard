@@ -11,7 +11,7 @@ Seurat's Hoard is a local app of the Hoard family (default port 5250). It has a 
 ## What it does
 
 **Editor** (browser or Hoard window)
-- The app interface is in Spanish and the 3D editor uses WebGL. Add, erase, paint, fill, pick colours and draw boxes, use X/Z symmetry or slice away upper layers. The editor supports undo/redo, palette editing, autosave and restorable versions. Create, duplicate, rename or trash models and drop images, `.vox` or `.schem` files into the app.
+- The app interface is in Spanish, or in English when the browser is in another language (`static/english.js` holds the English of each sentence), and the 3D editor uses WebGL. Add, erase, paint, fill, pick colours and draw boxes, use X/Z symmetry or slice away upper layers. The editor supports undo/redo, palette editing, autosave and restorable versions. Create, duplicate, rename or trash models and drop images, `.vox` or `.schem` files into the app.
 
 **Pictures to voxels**
 - *Instant* (no model): *sprite 3D* (the sprite as a voxel diorama piece, picture on front and back with a rounded thickness), *inflate* (the front puffed up like a cushion), *extrude* (a slab) or *silhouette* (front and side views carved into a block, coloured from each view).

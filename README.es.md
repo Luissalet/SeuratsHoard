@@ -11,7 +11,7 @@ Seurat's Hoard es una aplicación local de la familia Hoard (puerto 5250 por def
 ## Qué hace
 
 **Editor** (navegador o ventana Hoard)
-- La interfaz está en castellano y el editor 3D usa WebGL. Añade, borra, pinta, rellena, toma muestras de color y dibuja cajas. Puedes usar simetría en X/Z u ocultar las capas superiores. El editor permite deshacer y rehacer, editar la paleta y recuperar versiones del guardado automático. Puedes crear, duplicar, renombrar o mover modelos a la papelera y arrastrar imágenes o archivos `.vox` y `.schem` a la aplicación.
+- La interfaz está en castellano, o en inglés si el navegador está en otro idioma (`static/english.js` guarda el inglés de cada frase), y el editor 3D usa WebGL. Añade, borra, pinta, rellena, toma muestras de color y dibuja cajas. Puedes usar simetría en X/Z u ocultar las capas superiores. El editor permite deshacer y rehacer, editar la paleta y recuperar versiones del guardado automático. Puedes crear, duplicar, renombrar o mover modelos a la papelera y arrastrar imágenes o archivos `.vox` y `.schem` a la aplicación.
 
 **De imagen a voxels**
 - *Rápido* (sin modelo): *sprite 3D* (el sprite como pieza de diorama voxel, la imagen delante y detrás con un grosor redondeado), *inflar* (el frente abombado como un cojín), *extruir* (una losa) o *silueta* (vistas de frente y lado talladas en un bloque, coloreadas desde cada vista).

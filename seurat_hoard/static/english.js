@@ -3,6 +3,7 @@
 (() => {
 "use strict";
 const EN = {
+  "Agente (programa, prueba y corrige solo)": "Agent (writes, tests and fixes on its own)",
   "todas": "all",
   "cambiar": "change",
   "Añadir (A)": "Add (A)",
